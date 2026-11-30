@@ -1,12 +1,14 @@
 const {mongoose,connectDB} = require('../../Shared/config');
 
-// NEW: payment methods accepted for lay-buy deposits and installments
-// (matches the POS payment modal, minus 'Lay-buy' itself)
-const LAYBUY_PAYMENT_METHODS = ['Cash', 'Swiped', 'Orange Money', 'MyZaka', 'Other'];
+// NEW: payment methods accepted for sales, lay-buy deposits and installments
+// (matches the POS payment modal, minus 'Lay-buy' itself). Pay2Cell and Ewallet added.
+const LAYBUY_PAYMENT_METHODS = ['Cash', 'Swiped', 'Orange Money', 'MyZaka', 'Pay2Cell', 'Ewallet', 'Other'];
 const normalizeLaybuyMethod = (m) => {
   const clean = typeof m === 'string' ? m.trim().toLowerCase() : '';
   return LAYBUY_PAYMENT_METHODS.find((x) => x.toLowerCase() === clean) || null;
 };
+// NEW: a normal sale can be split across at most this many payments
+const MAX_PAYMENT_LINES = 5;
 // NEW: tidy a customer detail (trim, collapse spaces, cap the length)
 const cleanText = (value, max) =>
   typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : '';
@@ -14,7 +16,7 @@ const cleanText = (value, max) =>
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const submitReceipt = async (req, res) => {
   try {
-    const { items, subtotal, vat, discount,vatEnabled, discountedBy, total, cashPaid, change,customer, paymentMethod, saleType, dueDate, depositMethod,seller } = req.body;
+const { items, subtotal, vat, discount,vatEnabled, discountedBy, total, cashPaid, change,customer, paymentMethod, payments, saleType, dueDate, depositMethod,seller, saleRef } = req.body;
 
     // Validate the request
     if (!items || !Array.isArray(items) || items.length === 0) {
@@ -65,7 +67,7 @@ const submitReceipt = async (req, res) => {
       }
             // NEW: the deposit must say how it was paid
       if (!normalizeLaybuyMethod(depositMethod)) {
-        return res.status(400).json({ success: false, message: 'Choose how the deposit was paid (Cash, Swiped, Orange Money, MyZaka or Other)' });
+        return res.status(400).json({ success: false, message: 'Choose how the deposit was paid (Cash, Swiped, Orange Money, MyZaka, Pay2Cell, Ewallet or Other)' });
       }
             // NEW: the customer must be identifiable by at least one of name, ID/passport or phone.
       // Stored in a search-friendly form: ID/passport upper-case without spaces or dashes,
@@ -91,6 +93,62 @@ const submitReceipt = async (req, res) => {
 
       cleanCustomer = { name: customerName, idNumber: customerId, phone: customerPhone };
     }
+
+    // NEW: normal sales must be paid in full. The payment can be split across methods
+    // (e.g. card for part, cash for the balance). Everything is compared in cents so
+    // floating-point noise never rejects a correct payment.
+    //   payments  = what each method was APPLIED to the sale (must add up to the total)
+    //   cashPaid  = everything the customer handed over (can exceed the total only when cash gives change)
+    let cleanPayments = [];
+    if (!isLaybuy) {
+      const totalCents = Math.round(total * 100);
+      const tenderedCents = Math.round(cashPaid * 100);
+
+      if (tenderedCents < totalCents) {
+        return res.status(400).json({
+          success: false,
+          message: `Payment is short by BWP ${((totalCents - tenderedCents) / 100).toFixed(2)}. Collect the balance before composing the receipt.`
+        });
+      }
+
+      if (Array.isArray(payments) && payments.length > 0) {
+        if (payments.length > MAX_PAYMENT_LINES) {
+          return res.status(400).json({ success: false, message: `A sale can be split across at most ${MAX_PAYMENT_LINES} payments` });
+        }
+
+        let appliedCents = 0;
+        for (const p of payments) {
+          const method = normalizeLaybuyMethod(p?.method);
+          const amountCents = Math.round(Number(p?.amount) * 100);
+          if (!method) {
+            return res.status(400).json({ success: false, message: 'Each payment must use a valid payment method' });
+          }
+          if (!Number.isFinite(amountCents) || amountCents <= 0) {
+            return res.status(400).json({ success: false, message: 'Each payment amount must be greater than zero' });
+          }
+          appliedCents += amountCents;
+          cleanPayments.push({ method, amount: amountCents / 100 });
+        }
+
+        if (appliedCents !== totalCents) {
+          return res.status(400).json({ success: false, message: 'The payments must add up to the receipt total' });
+        }
+      } else {
+        // Older clients (or a single-method sale): one method covers the whole total
+        const method = normalizeLaybuyMethod(paymentMethod) || (paymentMethod ? 'Other' : 'Cash');
+        cleanPayments = [{ method, amount: totalCents / 100 }];
+      }
+
+      // Only cash can give change: a card / mobile-money payment can't hand money back
+      const hasCash = cleanPayments.some((p) => p.method === 'Cash');
+      if (tenderedCents > totalCents && !hasCash) {
+        return res.status(400).json({
+          success: false,
+          message: 'Only cash can give change. For card or mobile money, the amount paid must equal the total.'
+        });
+      }
+    }
+
     // NEW: server-side discount lock — the UI toggle alone isn't enough
     const hasDiscount =
       discount > 0 ||
@@ -142,8 +200,11 @@ const submitReceipt = async (req, res) => {
       total,
       cashPaid,
       change,
-      paymentMethod: paymentMethod || 'Cash',
+      // CHANGED: for a normal sale this is the first payment's method (older code reads this field)
+      paymentMethod: cleanPayments.length > 0 ? cleanPayments[0].method : (paymentMethod || 'Cash'),
+      payments: cleanPayments, // NEW: empty for lay-buys, which keep their own ledger
       seller: typeof seller === 'string' ? seller.trim().slice(0, 100) : '', // NEW
+            saleRef: String(saleRef || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 64), // NEW
       createdBy: req.user._id,
       user: req.user._id.toString() // Assuming user is authenticated and available in req.user
     };
@@ -177,6 +238,7 @@ const submitReceipt = async (req, res) => {
       //  receiptNumber: receipt.receiptNumber,
         total: receipt.total,
         change: receipt.change,
+        payments: receipt.payments, // NEW
         saleType: receipt.saleType,
         laybuy: receipt.laybuy || null
       },
@@ -244,9 +306,23 @@ const getReceiptById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Receipt not found' });
     }
 
+    // NEW: what earlier returns on this receipt already sent back (name -> quantity),
+    // so the return screen only offers what is still left to return
+    const returnRecords = await ReturnRecord.find(
+      { originalReceiptId: id },
+      'returnedItems.name returnedItems.quantity'
+    ).lean();
+    const returnedByName = new Map();
+    returnRecords.forEach((rec) => {
+      (rec.returnedItems || []).forEach((item) => {
+        returnedByName.set(item.name, (returnedByName.get(item.name) || 0) + item.quantity);
+      });
+    });
+    const returned = Array.from(returnedByName, ([name, quantity]) => ({ name, quantity }));
+
     return res.status(200).json({
       success: true,
-      data: receipt
+      data: { ...receipt.toObject(), returned }
     });
   } catch (error) {
     console.error('Error retrieving receipt:', error);
@@ -264,13 +340,22 @@ const getReceipts = async (req, res) => {
     const limit = parseInt(req.query.limit, 10) || 10;
     const startIndex = (page - 1) * limit;
 
-    // Filter by date range if provided
+    // Filter by date range if provided. CHANGED: either end can be given on its own,
+    // and an unreadable date is ignored instead of breaking the query.
     const filterOptions = {};
-    if (req.query.startDate && req.query.endDate) {
-      filterOptions.createdAt = {
-        $gte: new Date(req.query.startDate),
-        $lte: new Date(req.query.endDate)
-      };
+    const createdAtRange = {};
+    const rangeStart = req.query.startDate ? new Date(req.query.startDate) : null;
+    const rangeEnd = req.query.endDate ? new Date(req.query.endDate) : null;
+    if (rangeStart && !isNaN(rangeStart.getTime())) createdAtRange.$gte = rangeStart;
+    if (rangeEnd && !isNaN(rangeEnd.getTime())) createdAtRange.$lte = rangeEnd;
+    if (Object.keys(createdAtRange).length > 0) {
+      filterOptions.createdAt = createdAtRange;
+    }
+
+    // NEW: ?item=<text> finds receipts that contain an item whose name matches (any letter case)
+    if (typeof req.query.item === 'string' && req.query.item.trim()) {
+      const itemTerm = req.query.item.trim().replace(/\s+/g, ' ').slice(0, 100);
+      filterOptions['items.name'] = { $regex: escapeRegex(itemTerm), $options: 'i' };
     }
 
     // Filter by user if role is not admin (admins can see all receipts)
@@ -280,9 +365,9 @@ const getReceipts = async (req, res) => {
     await connectDB();
     const NewReceipt = require('../models/inventoryReceipts');
 
-    // Hide receipts that already have a return processed against them.
-    // Use the same ReturnRecord import line you used in getReceiptsSummary.
-    const returnedReceiptIds = await ReturnRecord.distinct('originalReceiptId');
+    // CHANGED: hide only receipts whose items have ALL been returned. A receipt with a
+    // partial return stays in the list so the remaining items can still be returned.
+    const returnedReceiptIds = await getFullyReturnedReceiptIds();
     if (returnedReceiptIds.length > 0) {
       filterOptions._id = { $nin: returnedReceiptIds };
     }
@@ -298,6 +383,7 @@ const getReceipts = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: receipts.length,
+      total: totalReceipts, // NEW: how many receipts match the filters, across all pages
       totalPages: Math.ceil(totalReceipts / limit),
       currentPage: page,
       data: receipts
@@ -410,6 +496,45 @@ const getSalesSummary = async (req, res) => {
 };
 const NewReceipt = require('../models/inventoryReceipts.js');
 const ReturnRecord = require('../models/returnRecord.js'); // adjust path if returnRecord.js lives in a different service
+
+// NEW: a receipt is "fully returned" once every item on it has been sent back.
+// A receipt that is only partly returned stays visible, so the items still with the
+// customer can be returned later.
+const getFullyReturnedReceiptIds = async () => {
+  const records = await ReturnRecord.find({}, 'originalReceiptId returnedItems.name returnedItems.quantity').lean();
+  if (records.length === 0) return [];
+
+  // receiptId -> (item name -> quantity returned so far)
+  const returnedByReceipt = new Map();
+  records.forEach((rec) => {
+    const key = String(rec.originalReceiptId);
+    if (!returnedByReceipt.has(key)) returnedByReceipt.set(key, new Map());
+    const perName = returnedByReceipt.get(key);
+    (rec.returnedItems || []).forEach((item) => {
+      perName.set(item.name, (perName.get(item.name) || 0) + item.quantity);
+    });
+  });
+
+  const receipts = await NewReceipt.find(
+    { _id: { $in: Array.from(returnedByReceipt.keys()) } },
+    'items.name items.quantity'
+  ).lean();
+
+  const fullyReturned = [];
+  receipts.forEach((r) => {
+    const returned = returnedByReceipt.get(String(r._id)) || new Map();
+    const sold = new Map();
+    (r.items || []).forEach((item) => {
+      sold.set(item.name, (sold.get(item.name) || 0) + item.quantity);
+    });
+    const everythingBack = Array.from(sold.entries()).every(
+      ([name, qty]) => (returned.get(name) || 0) + 1e-9 >= qty
+    );
+    if (everythingBack) fullyReturned.push(r._id);
+  });
+
+  return fullyReturned;
+};
 
 const getReceiptsSummary = async (req, res) => {
   try {
@@ -628,7 +753,7 @@ const addLaybuyPayment = async (req, res) => {
     if (!cleanMethod) {
       return res.status(400).json({
         success: false,
-        message: 'Choose how the customer paid (Cash, Swiped, Orange Money, MyZaka or Other)'
+        message: 'Choose how the customer paid (Cash, Swiped, Orange Money, MyZaka, Pay2Cell, Ewallet or Other)'
       });
     }
 

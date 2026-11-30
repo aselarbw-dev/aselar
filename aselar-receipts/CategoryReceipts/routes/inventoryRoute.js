@@ -5,7 +5,8 @@ const {getLatestReceipt,getReceiptById,
     deleteReceipt,getLaybuys,addLaybuyPayment,
     getSalesSummary,submitReceipt,
     getDiscountSetting,setDiscountSetting,
-    getDiscountRecords} = require('../controllers/inventoryReceipts'); // NEW: getDiscountRecords
+    getDiscountRecords,
+    searchLaybuyCustomers} = require('../controllers/inventoryReceipts'); // NEW: searchLaybuyCustomers
 const { protect} = require('../../Shared/protect'); // Adjust the path as necessary
 
 
@@ -18,6 +19,12 @@ router.get(
   '/laybuys',
   protect,
   getLaybuys
+);
+// NEW: returning-customer suggestions for the lay-buy popup
+router.get(
+  '/laybuy-customers/search',
+  protect,
+  searchLaybuyCustomers
 );
 router.post('/laybuys/:id/pay', 
   protect, 

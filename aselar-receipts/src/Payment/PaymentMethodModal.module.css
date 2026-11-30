@@ -101,3 +101,47 @@
   font-size: 0.8rem;
   color: #6b7280;
 }
+.suggestions {
+  margin-top: 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.suggestionsTitle {
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 0.75rem;
+  color: #6b7280;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.suggestionItem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 8px 10px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid #f3f4f6;
+  cursor: pointer;
+  text-align: left;
+}
+
+.suggestionItem:hover {
+  background: #f3f4f6;
+}
+
+.suggestionName {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: #111827;
+}
+
+.suggestionMeta {
+  font-size: 0.78rem;
+  color: #6b7280;
+}

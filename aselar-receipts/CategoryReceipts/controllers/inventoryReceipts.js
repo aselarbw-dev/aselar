@@ -675,6 +675,64 @@ const getLaybuys = async (req, res) => {
     });
   }
 };
+// NEW: returning-customer suggestions for the lay-buy step of the payment popup.
+// Searches this account's own past lay-buys by name, ID/passport or phone and returns
+// each distinct customer once (newest first).
+const searchLaybuyCustomers = async (req, res) => {
+  try {
+    const term = typeof req.query.q === 'string' ? req.query.q.trim().replace(/\s+/g, ' ') : '';
+    if (term.length < 2) {
+      return res.status(200).json({ success: true, customers: [] });
+    }
+
+    await connectDB();
+    const NewReceipt = require('../models/inventoryReceipts');
+
+    const idTerm = term.toUpperCase().replace(/[\s-]/g, '');
+    const digits = term.replace(/\D/g, '');
+    const phoneTerm = digits.length > 8 ? digits.slice(-8) : digits; // ignores a country code typed in front
+
+    const matchers = [
+      { 'laybuy.customer.name': { $regex: escapeRegex(term), $options: 'i' } },
+      { 'laybuy.customer.idNumber': { $regex: escapeRegex(idTerm) } },
+    ];
+    if (phoneTerm.length >= 3) {
+      matchers.push({ 'laybuy.customer.phone': { $regex: escapeRegex(phoneTerm) } });
+    }
+
+    // personal data: only this account's own lay-buys, even for role admin (same rule as getLaybuys)
+    const receipts = await NewReceipt.find({
+      saleType: 'laybuy',
+      createdBy: req.user._id,
+      $or: matchers,
+    })
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .select('laybuy.customer')
+      .lean();
+
+    // De-duplicate: newest wins. Same person = same ID, else same phone, else same name.
+    const seen = new Set();
+    const customers = [];
+    for (const r of receipts) {
+      const c = r.laybuy?.customer || {};
+      const key = (c.idNumber || c.phone || c.name || '').toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      customers.push({
+        name: c.name || '',
+        idNumber: c.idNumber || '',
+        phone: c.phone || '',
+      });
+      if (customers.length >= 8) break;
+    }
+
+    return res.status(200).json({ success: true, customers });
+  } catch (error) {
+    console.error('Error searching lay-buy customers:', error);
+    return res.status(500).json({ success: false, message: 'Server error. Please try again.' });
+  }
+};
 // NEW: Record an additional payment against an open lay-buy
 // NEW: Record an additional payment against an open lay-buy (now with payment method)
 const addLaybuyPayment = async (req, res) => {
@@ -851,5 +909,6 @@ module.exports = {
   addLaybuyPayment,
   getDiscountSetting,
   setDiscountSetting,
-  getDiscountRecords // NEW
+  getDiscountRecords, // NEW
+  searchLaybuyCustomers // NEW
 };

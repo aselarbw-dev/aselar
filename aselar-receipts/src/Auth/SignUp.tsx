@@ -12,8 +12,10 @@ interface FormSignUp {
   password: string;
   emailBusiness: string;
   businessPhone: string;
-  place: string;   // NEW
-  city: string;    // NEW
+  place: string;
+  city: string;
+  businessTin: string;              // NEW (optional)
+  vatRegistrationNumber: string;    // NEW (optional)
   profilePicture: File | null;
 }
 
@@ -22,8 +24,10 @@ const initialSignup: FormSignUp = {
   password: "",
   emailBusiness: "",
   businessPhone: "",
-  place: "",   // NEW
-  city: "",    // NEW
+  place: "",
+  city: "",
+  businessTin: "",              // NEW
+  vatRegistrationNumber: "",    // NEW
   profilePicture: null,
 };
 
@@ -134,8 +138,15 @@ const SignUp: React.FC = () => {
     formData.append('businessPhone', userProfile.businessPhone);
     formData.append('emailBusiness', userProfile.emailBusiness);
     formData.append('password', userProfile.password);
-    formData.append('place', userProfile.place);   // NEW
-    formData.append('city', userProfile.city);     // NEW
+    formData.append('place', userProfile.place);
+    formData.append('city', userProfile.city);
+    // NEW: optional tax details – only sent when filled in
+    if (userProfile.businessTin.trim()) {
+      formData.append('businessTin', userProfile.businessTin.trim());
+    }
+    if (userProfile.vatRegistrationNumber.trim()) {
+      formData.append('vatRegistrationNumber', userProfile.vatRegistrationNumber.trim());
+    }
 
     setLoading(true);
     setLoad(true);
@@ -223,27 +234,60 @@ navigate("/receipt-policy");
               value={userProfile.businessPhone}
             />
           </div>
-          <div className={user.formInfo}>
-  <label htmlFor="">Place of Work</label>
-  <input
-    type="text"
-    placeholder="eg plot 123, unit 01, extension 123"
-    name="place"
-    onChange={handleEvents}
-    value={userProfile.place}
-  />
-</div>
 
-<div className={user.formInfo}>
-  <label htmlFor="">City / Town</label>
-  <input
-    type="text"
-    placeholder="eg Gaborone, Francistown, Maun"
-    name="city"
-    onChange={handleEvents}
-    value={userProfile.city}
-  />
-</div>
+          {/* Place + City side by side */}
+          <div className={user.row}>
+            <div className={user.formInfo}>
+              <label htmlFor="">Place of Work</label>
+              <input
+                type="text"
+                placeholder="eg plot 123"
+                name="place"
+                onChange={handleEvents}
+                value={userProfile.place}
+              />
+            </div>
+
+            <div className={user.formInfo}>
+              <label htmlFor="">City / Town</label>
+              <input
+                type="text"
+                placeholder="eg Gaborone"
+                name="city"
+                onChange={handleEvents}
+                value={userProfile.city}
+              />
+            </div>
+          </div>
+
+          {/* NEW: TIN + VAT number side by side (optional) */}
+          <div className={user.row}>
+            <div className={user.formInfo}>
+              <label htmlFor="">Business TIN</label>
+              <input
+                type="text"
+                placeholder="optional"
+                name="businessTin"
+                onChange={handleEvents}
+                value={userProfile.businessTin}
+              />
+            </div>
+
+            <div className={user.formInfo}>
+              <label htmlFor="">VAT Reg. No.</label>
+              <input
+                type="text"
+                placeholder="optional"
+                name="vatRegistrationNumber"
+                onChange={handleEvents}
+                value={userProfile.vatRegistrationNumber}
+              />
+            </div>
+          </div>
+          <small className={user.fieldNote}>
+            TIN and VAT number are optional now, but are needed to issue valid tax invoices.
+          </small>
+
           <div className={user.formInfo}>
             <label htmlFor="password">Password</label>
 

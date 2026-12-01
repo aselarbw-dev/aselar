@@ -1,4 +1,4 @@
-import React,{useState,useEffect} from 'react'
+import React,{useState,useEffect,useMemo} from 'react'
 import styles from "./Invoice.module.css"
 import { FaTrash } from 'react-icons/fa'
 import { FaPlus } from 'react-icons/fa'
@@ -8,28 +8,59 @@ import {toast} from "react-toastify"
 import { useNavigate,Link } from 'react-router-dom'
 import ReceiverForm from '../Receivers/ReceiversForm'
 import NumericInput from '../utility/NumericInput'
+
+type Direction = 'output' | 'input'
+type TaxCategory = 'standard' | 'zero' | 'exempt'
+type RateSource = 'none' | 'api' | 'manual'
+
 interface invoiceFields{
   id:number,
   services:{
     field1:string,
     field2:string,
     field3:number,
-    field4:number
+    field4:number,
+    taxCategory:TaxCategory
   }
 }
+
+const API_BASE = 'http://localhost:5004/api'
+const VAT_RATE = 0.14
+const CURRENCIES = ['BWP','USD','ZAR','EUR','GBP','CNY']
+
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+
+const todayLocal = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 const Invoice:React.FC = () => {
   const [fields,setFields]=useState<invoiceFields[]>([])
-  const [addition,setAddition]=useState<number>(0)
-    //const [subtotal,setSubtotal]=useState<number>(0)
-    const [vat,setVat]=useState<number>(0)
-    const [totalSum,setTotalSum]=useState<number>(0)
-const [showReceiverForm, setShowReceiverForm] = useState(false);
-     const handleReceiverFormSubmit = () => {
-        setShowReceiverForm(!showReceiverForm);
-     }
+  const [showReceiverForm, setShowReceiverForm] = useState(false);
+  const handleReceiverFormSubmit = () => {
+    setShowReceiverForm(!showReceiverForm);
+  }
   const [isSaved,setIsSaved]=useState<boolean>(false)
   const navigate=useNavigate()
- 
+
+  // ── Tax invoice header state ──
+  const [direction,setDirection]=useState<Direction>('output')
+  const [invoiceDate,setInvoiceDate]=useState<string>(todayLocal())
+  const [counterpartyName,setCounterpartyName]=useState('')
+  const [counterpartyTin,setCounterpartyTin]=useState('')
+  const [supplierInvoiceNumber,setSupplierInvoiceNumber]=useState('')
+  const [currency,setCurrency]=useState('BWP')
+  const [exchangeRate,setExchangeRate]=useState<number>(1)
+  const [rateSource,setRateSource]=useState<RateSource>('none')
+  const [rateLoading,setRateLoading]=useState(false)
+  const [purchaseType,setPurchaseType]=useState<'local'|'imported'>('local')
+  const [reverseCharge,setReverseCharge]=useState(false)
+
+  const isInput = direction === 'input'
+  const isReverse = isInput && purchaseType === 'imported' && reverseCharge
+  const partyLabel = isInput ? 'Supplier' : 'Customer'
+
   // add inputs
   const handleInputs=()=>{
     if(fields.length>7){
@@ -37,40 +68,62 @@ const [showReceiverForm, setShowReceiverForm] = useState(false);
       return
      }
     const addInputs:invoiceFields={
-      id:fields.length,
+      id: fields.length ? Math.max(...fields.map(f => f.id)) + 1 : 0,
       services:{
         field1:"",
         field2:"",
         field3:0,
-        field4:0
+        field4:0,
+        taxCategory:'standard'
       }
    }
    setFields([...fields,addInputs])
    setIsSaved(false)
   }
+
+  // restore saved draft
   useEffect(()=>{
-    const fields = localStorage.getItem('fields');
-      const addition= localStorage.getItem('addition');
-      
-   
-      if (fields) setFields(JSON.parse(fields));
-      if (addition) setAddition(JSON.parse(addition));
-     
+    const savedFields = localStorage.getItem('fields');
+    const savedMeta = localStorage.getItem('invoiceMeta');
+
+    if (savedFields) {
+      const parsed = JSON.parse(savedFields) as invoiceFields[]
+      // older drafts have no taxCategory
+      setFields(parsed.map(f => ({
+        ...f,
+        services: { ...f.services, taxCategory: f.services.taxCategory || 'standard' }
+      })))
+    }
+    if (savedMeta) {
+      const m = JSON.parse(savedMeta)
+      if (m.direction) setDirection(m.direction)
+      if (m.invoiceDate) setInvoiceDate(m.invoiceDate)
+      if (m.counterpartyName) setCounterpartyName(m.counterpartyName)
+      if (m.counterpartyTin) setCounterpartyTin(m.counterpartyTin)
+      if (m.supplierInvoiceNumber) setSupplierInvoiceNumber(m.supplierInvoiceNumber)
+      if (m.currency) setCurrency(m.currency)
+      if (m.purchaseType) setPurchaseType(m.purchaseType)
+      if (typeof m.reverseCharge === 'boolean') setReverseCharge(m.reverseCharge)
+    }
   },[])
-   // Function to save data to localStorage
-   const handleSaveData = () => {
+
+  // Function to save data to localStorage
+  const handleSaveData = () => {
     localStorage.setItem('fields', JSON.stringify(fields));
-    localStorage.setItem('addition', JSON.stringify(addition));
-   
+    localStorage.setItem('invoiceMeta', JSON.stringify({
+      direction, invoiceDate, counterpartyName, counterpartyTin,
+      supplierInvoiceNumber, currency, purchaseType, reverseCharge
+    }));
     setIsSaved(true); // Mark as saved
   };
-      // Function to remove a set of inputs
-      const handleRemoveInput = (id: number) => {
-     
-        const updatedInputs = fields.filter((input) => input.id !== id);
-        setFields(updatedInputs);
-      };
-  // CHANGED: value can now be a string (text fields) or a number (NumericInput)
+
+  // Function to remove a set of inputs
+  const handleRemoveInput = (id: number) => {
+    const updatedInputs = fields.filter((input) => input.id !== id);
+    setFields(updatedInputs);
+  };
+
+  // value can be a string (text fields) or a number (NumericInput)
   const handleInputChange = (id: number, field: string, value: string | number) => {
     setFields((prevInputs) =>
       prevInputs.map((fields) =>
@@ -85,32 +138,107 @@ const [showReceiverForm, setShowReceiverForm] = useState(false);
           : fields
       )
     );
+    setIsSaved(false)
   }
-  // calculate total
+
+  // Fetch the BWP rate whenever a foreign currency is picked
   useEffect(() => {
-    const total = fields.reduce((acc, input) => acc + input.services.field3 * input.services.field4, 0);
-    const calculateVat= total * 0.14; // 14% VAT
-    const calculateTotal= total + calculateVat;
-    setAddition(total);
-    setVat(calculateVat)
-    setTotalSum(calculateTotal)
-  }, [fields]);
+    if (currency === 'BWP') {
+      setExchangeRate(1)
+      setRateSource('none')
+      return
+    }
+    let cancelled = false
+    const loadRate = async () => {
+      setRateLoading(true)
+      try {
+        const res = await fetch(`${API_BASE}/invoice/rate/${currency}`, { credentials: 'include' })
+        const data = await res.json()
+        if (!res.ok) throw new Error(data.message || 'Rate lookup failed')
+        if (!cancelled) {
+          setExchangeRate(data.rate)
+          setRateSource('api')
+        }
+      } catch (error) {
+        console.log(error)
+        if (!cancelled) {
+          toast.error(`Could not fetch the ${currency} rate. Enter it manually.`)
+          setExchangeRate(0)
+          setRateSource('manual')
+        }
+      } finally {
+        if (!cancelled) setRateLoading(false)
+      }
+    }
+    loadRate()
+    return () => { cancelled = true }
+  }, [currency])
+
+  // Totals preview – the server recalculates the same way
+  const totals = useMemo(() => {
+    const rate = currency === 'BWP' ? 1 : exchangeRate
+    let standard = 0, zero = 0, exempt = 0, vatSum = 0, foreign = 0
+    fields.forEach(({ services: s }) => {
+      foreign += s.field3 * s.field4
+      const net = round2(s.field3 * s.field4 * rate)
+      if (s.taxCategory === 'standard') {
+        standard += net
+        vatSum += round2(net * VAT_RATE)
+      } else if (s.taxCategory === 'zero') {
+        zero += net
+      } else {
+        exempt += net
+      }
+    })
+    const subtotal = round2(standard + zero + exempt)
+    const vat = isReverse ? 0 : round2(vatSum)
+    return {
+      standard: round2(standard),
+      zero: round2(zero),
+      exempt: round2(exempt),
+      foreign: round2(foreign),
+      subtotal,
+      vat,
+      reverseVat: isReverse ? round2(vatSum) : 0,
+      total: round2(subtotal + vat),
+    }
+  }, [fields, currency, exchangeRate, isReverse])
+
+  const lineVatPreview = (s: invoiceFields['services']) => {
+    if (s.taxCategory !== 'standard') return '0.00'
+    const rate = currency === 'BWP' ? 1 : exchangeRate
+    return round2(round2(s.field3 * s.field4 * rate) * VAT_RATE).toFixed(2)
+  }
+
   const submitData=async()=>{
     if(fields.length===0){
       toast.error("You can not submit an invoice without entries.")
       return
     }
+    if(isInput && (!counterpartyName.trim() || !counterpartyTin.trim())){
+      toast.error("Supplier name and supplier TIN are required for input invoices.")
+      return
+    }
+    if(currency !== 'BWP' && !(exchangeRate > 0)){
+      toast.error("Enter a valid exchange rate.")
+      return
+    }
     try {
-     
       const payload = {
-          fields:fields.map((input) =>input.services),
-          addition: String(addition),
-          vat: vat.toFixed(2),
-          totalSum: totalSum.toFixed(2),
-         
+          direction,
+          date: invoiceDate,
+          counterpartyName: counterpartyName.trim(),
+          counterpartyTin: counterpartyTin.trim(),
+          supplierInvoiceNumber: isInput ? supplierInvoiceNumber.trim() : '',
+          currency,
+          exchangeRate: currency === 'BWP' ? 1 : exchangeRate,
+          rateSource,
+          purchaseType: isInput ? purchaseType : 'local',
+          reverseCharge: isReverse,
+          fields: fields.map((input) => input.services),
       };
 
-      const response = await fetch("http://localhost:5004/api/invoice", {
+      const response = await fetch(`${API_BASE}/invoice`, {
           method: "POST",
           credentials: "include",
           mode: "cors",
@@ -123,32 +251,130 @@ const [showReceiverForm, setShowReceiverForm] = useState(false);
 
       const load = await response.json();
       console.log(load);
-      toast.success("Invoice is being prepared, wait to send");
+
+      if(!response.ok){
+        toast.error(load.message || "Could not save the invoice")
+        return
+      }
+
+      toast.success(isInput ? "Purchase invoice captured" : "Invoice is being prepared, wait to send");
       setFields([])
-     
-      setAddition(0)
+      setCounterpartyName('')
+      setCounterpartyTin('')
+      setSupplierInvoiceNumber('')
+      setReverseCharge(false)
       localStorage.removeItem('fields');
+      localStorage.removeItem('invoiceMeta');
       localStorage.removeItem('addition');
-    
+
       navigate("/invoice-template")
   } catch (error) {
       console.log(error);
+      toast.error("Network error, please try again")
   }
    }
+
   return (
     <div className={styles.quote}>
              <div className={styles.quotation}>
               <div className={styles.quoteTitle}>
                    <div></div>
-                   <h4 className={styles.header}>Prepare Invoice</h4>
+                   <h4 className={styles.header}>{isInput ? 'Capture Purchase' : 'Prepare Tax Invoice'}</h4>
                    <button
         onClick={handleSaveData}
         className={`${styles.saveButton} ${isSaved ? styles.active : styles.inactive}`}
       >
         {isSaved ? 'Saved!' : 'Save '}
       </button>
-     
-     
+              </div>
+
+              {/* Output / Input toggle */}
+              <div className={styles.toggleBar}>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${!isInput ? styles.toggleActive : ''}`}
+                  onClick={() => setDirection('output')}
+                >Output (Sales)</button>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${isInput ? styles.toggleActive : ''}`}
+                  onClick={() => setDirection('input')}
+                >Input (Purchases)</button>
+              </div>
+
+              {/* Tax invoice header */}
+              <div className={styles.metaGrid}>
+                <label className={styles.metaField}>
+                  <span>Invoice date</span>
+                  <input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
+                </label>
+
+                {isInput && (
+                  <label className={styles.metaField}>
+                    <span>Supplier invoice no.</span>
+                    <input type="text" value={supplierInvoiceNumber}
+                      onChange={(e) => setSupplierInvoiceNumber(e.target.value)}
+                      placeholder="As shown on supplier's invoice" />
+                  </label>
+                )}
+
+                <label className={styles.metaField}>
+                  <span>{partyLabel} name</span>
+                  <input type="text" value={counterpartyName}
+                    onChange={(e) => setCounterpartyName(e.target.value)}
+                    placeholder={`${partyLabel} name`} />
+                </label>
+
+                <label className={styles.metaField}>
+                  <span>{partyLabel} TIN</span>
+                  <input type="text" value={counterpartyTin}
+                    onChange={(e) => setCounterpartyTin(e.target.value)}
+                    placeholder={`${partyLabel} TIN`} />
+                </label>
+
+                <label className={styles.metaField}>
+                  <span>Currency</span>
+                  <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
+                    {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </label>
+
+                {currency !== 'BWP' && (
+                  <div className={styles.metaField}>
+                    <span>Rate (BWP per 1 {currency})</span>
+                    <NumericInput
+                      value={exchangeRate}
+                      onValueChange={(v) => { setExchangeRate(Number(v) || 0); setRateSource('manual') }}
+                      placeholder='exchange rate'
+                    />
+                    <small className={styles.rateNote}>
+                      {rateLoading ? 'Fetching rate…' : rateSource === 'api' ? 'Market rate (editable)' : 'Manual rate'}
+                    </small>
+                  </div>
+                )}
+
+                {isInput && (
+                  <label className={styles.metaField}>
+                    <span>Purchase type</span>
+                    <select value={purchaseType}
+                      onChange={(e) => {
+                        const v = e.target.value as 'local' | 'imported'
+                        setPurchaseType(v)
+                        if (v === 'local') setReverseCharge(false)
+                      }}>
+                      <option value="local">Local purchase / expense</option>
+                      <option value="imported">Imported</option>
+                    </select>
+                  </label>
+                )}
+
+                {isInput && purchaseType === 'imported' && (
+                  <label className={`${styles.metaField} ${styles.checkRow}`}>
+                    <input type="checkbox" checked={reverseCharge}
+                      onChange={(e) => setReverseCharge(e.target.checked)} />
+                    <span>Reverse charge applies (self-account for VAT)</span>
+                  </label>
+                )}
               </div>
              
                  <div className={styles.quoteContent}>
@@ -156,7 +382,7 @@ const [showReceiverForm, setShowReceiverForm] = useState(false);
                               <h4>Service/Product</h4>
                               <h4>Description</h4>
                               <h4>Quantity</h4>
-                              <h4>Price</h4>
+                              <h4>Price{currency !== 'BWP' ? ` (${currency})` : ''}</h4>
                       </div>
                       {fields.map((input)=>(
                     <div key={input.id} className={styles.flexInvoice}>
@@ -184,31 +410,67 @@ const [showReceiverForm, setShowReceiverForm] = useState(false);
                           <FaTrash color="red" onClick={() => handleRemoveInput(input.id)} />
 
                           </IconContext.Provider>
+
+                        <div className={styles.lineMeta}>
+                          <select
+                            value={input.services.taxCategory}
+                            onChange={(e) => handleInputChange(input.id, 'taxCategory', e.target.value)}
+                          >
+                            <option value="standard">Standard-rated (14%)</option>
+                            <option value="zero">Zero-rated (0%)</option>
+                            <option value="exempt">Exempt</option>
+                          </select>
+                          <span className={styles.lineVat}>VAT BWP {lineVatPreview(input.services)}</span>
+                        </div>
                         
                     </div>
-            
-
                    ))}
                  </div>
                  <div className={styles.balanceArea}>
+                                    {currency !== 'BWP' && (
+                                      <div className={styles.subtotal}>
+                                        <h4>Invoice total ({currency}):</h4>
+                                        <h4>{totals.foreign.toFixed(2)}</h4>
+                                      </div>
+                                    )}
                                     <div className={styles.subtotal}>
-                                      <h4>Subtotal BWP:</h4>
-                                      <h4>{addition.toFixed(2)}</h4>
+                                      <h4>Standard-rated BWP:</h4>
+                                      <h4>{totals.standard.toFixed(2)}</h4>
+                                    </div>
+                                    <div className={styles.subtotal}>
+                                      <h4>Zero-rated BWP:</h4>
+                                      <h4>{totals.zero.toFixed(2)}</h4>
+                                    </div>
+                                    <div className={styles.subtotal}>
+                                      <h4>Exempt BWP:</h4>
+                                      <h4>{totals.exempt.toFixed(2)}</h4>
+                                    </div>
+                                    <div className={styles.subtotal}>
+                                      <h4>{isInput ? 'Total purchases BWP:' : 'Total supplied BWP:'}</h4>
+                                      <h4>{totals.subtotal.toFixed(2)}</h4>
                                     </div>
                                     <div className={styles.vat}>
                                       <h4>VAT(14%) BWP:</h4>
-                                      <h4>{vat.toFixed(2)}</h4>
+                                      <h4>{totals.vat.toFixed(2)}</h4>
                                     </div>
+                                    {isReverse && (
+                                      <div className={styles.vat}>
+                                        <h4>Reverse-charge VAT BWP:</h4>
+                                        <h4>{totals.reverseVat.toFixed(2)}</h4>
+                                      </div>
+                                    )}
                                     <div className={styles.total}>
                                       <h4>Total BWP:</h4>
-                                      <h4 className={styles.bold}>{totalSum.toFixed(2)}</h4>
+                                      <h4 className={styles.bold}>{totals.total.toFixed(2)}</h4>
                                     </div>
                                   </div>
                  <div className={styles.buttons}>
-                  <button className={styles.print} onClick={submitData}><FaFilePdf/> Compose</button>
+                  <button className={styles.print} onClick={submitData}><FaFilePdf/> {isInput ? 'Capture' : 'Compose'}</button>
                                     <Link to="/invoice-template"> <button className={styles.recent}>Recent</button></Link>
-                           <button className={styles.receivers} onClick={handleReceiverFormSubmit}>Invoice To</button>
-                            {showReceiverForm?<ReceiverForm   onClose={() => setShowReceiverForm(false)} submitUrl='http://localhost:5004/api/receiver'/>:null}
+                           {!isInput && (
+                             <button className={styles.receivers} onClick={handleReceiverFormSubmit}>Invoice To</button>
+                           )}
+                            {!isInput && showReceiverForm?<ReceiverForm   onClose={() => setShowReceiverForm(false)} submitUrl={`${API_BASE}/receiver`}/>:null}
                   <button className={styles.add} onClick={handleInputs}><FaPlus/> Add Cell</button>
                  </div>
 

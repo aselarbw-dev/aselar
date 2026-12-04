@@ -1,39 +1,34 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'react-toastify';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { 
+import {
   faTrash,
   faTimes,
   faExclamationTriangle,
-  faDownload
+  faEye,
+  faFileCsv
 } from '@fortawesome/free-solid-svg-icons';
 import { ClipLoader } from 'react-spinners';
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
-import styles from './AllInvoices.module.css'; // Assume a similar CSS module for invoices
+import styles from './AllInvoices.module.css';
+
+type Tab = 'all' | 'output' | 'input';
 
 interface InvoiceItem {
   field1: string;
   field2: string;
   field3: number;
   field4: number;
-  _id: string;
-}
-
-interface Company {
-  name: string;
-  logo: string;
-  address1: string;
-  address2: string;
-  email: string;
-  location: string;
+  taxCategory?: 'standard' | 'zero' | 'exempt';
+  _id?: string;
 }
 
 interface InvoiceData {
   _id: string;
-  fields: InvoiceItem[];
+  invoiceNumber?: string;
+  direction?: 'output' | 'input';
+  fields?: InvoiceItem[];
   totalSum: string;
   addition: string;
   vat: string;
@@ -42,27 +37,17 @@ interface InvoiceData {
   dueDate?: string;
   status?: string;
   customerName?: string;
-  company?: Company;
-  refNo?: string;
-  seller?: string;
-  invoiceNumber?: string;
-}
-
-interface BusinessData {
-  _id: string;
-  businessNature: string;
-  place: string;
-  businessNumber: string;
-  businessDescription: string;
-  user: string;
-}
-
-interface ProfileData {
-  _id: string;
-  nameOfBusiness: string;
-  emailBusiness: string;
-  businessPhone: string;
-  profilePicture: string;
+  counterpartyName?: string;
+  counterpartyTin?: string;
+  supplierInvoiceNumber?: string;
+  currency?: string;
+  exchangeRate?: number;
+  purchaseType?: 'local' | 'imported';
+  reverseCharge?: boolean;
+  reverseChargeVat?: number;
+  standardRatedAmount?: number;
+  zeroRatedAmount?: number;
+  exemptAmount?: number;
 }
 
 interface DeleteModalProps {
@@ -72,6 +57,47 @@ interface DeleteModalProps {
   onCancel: () => void;
   isDeleting: boolean;
 }
+
+// ───────────── helpers ─────────────
+const toNum = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  const n = parseFloat(String(v ?? '').replace(/[^0-9.-]+/g, ''));
+  return Number.isFinite(n) ? n : 0;
+};
+
+const money = (n: number) =>
+  n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// Dates are stored as UTC midnight (from the date picker), so format in UTC
+const formatDate = (d?: string) => {
+  if (!d) return 'N/A';
+  const dt = new Date(d);
+  if (isNaN(dt.getTime())) return 'N/A';
+  return dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+};
+
+const isoDay = (d?: string) => {
+  if (!d) return '';
+  const dt = new Date(d);
+  return isNaN(dt.getTime()) ? '' : dt.toISOString().slice(0, 10);
+};
+
+const ymd = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+const isInputInvoice = (inv: InvoiceData) => inv.direction === 'input';
+const invoiceDay = (inv: InvoiceData) => isoDay(inv.date || inv.createdAt);
+const partyName = (inv: InvoiceData) => inv.counterpartyName || inv.customerName || '';
+
+// CSV helpers (text cells are protected from being run as formulas in Excel)
+const csvText = (v: string): string => {
+  let s = v ?? '';
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const csvNum = (n: number): string => n.toFixed(2);
+// all-digit TINs would lose leading zeros in Excel, so force them to text
+const csvTin = (tin: string): string => (/^\d+$/.test(tin) ? `"=""${tin}"""` : csvText(tin));
 
 const DeleteConfirmationModal: React.FC<DeleteModalProps> = ({
   isOpen,
@@ -93,15 +119,15 @@ const DeleteConfirmationModal: React.FC<DeleteModalProps> = ({
           </button>
         </div>
         <div className={styles.modalBody}>
-          <p>Are you sure you want to delete this invoice?</p>
-          <p className={styles.invoiceId}>Invoice ID: {invoiceId.slice(-8)}</p>
-          <p className={styles.warningText}>This action cannot be undone.</p>
+          <p>Are you sure you want to delete this record?</p>
+          <p className={styles.invoiceId}>Record ID: {invoiceId.slice(-8)}</p>
+          <p className={styles.warningText}>This action cannot be undone. Tax records usually have to be kept for several years.</p>
         </div>
         <div className={styles.modalFooter}>
           <button className={styles.cancelButton} onClick={onCancel} disabled={isDeleting}>
             Cancel
           </button>
-          <button className={styles.deleteButton} onClick={onConfirm} disabled={isDeleting}>
+          <button className={styles.modalDeleteButton} onClick={onConfirm} disabled={isDeleting}>
             {isDeleting ? (
               <>
                 <ClipLoader size={16} color="#fff" />
@@ -110,7 +136,7 @@ const DeleteConfirmationModal: React.FC<DeleteModalProps> = ({
             ) : (
               <>
                 <FontAwesomeIcon icon={faTrash} />
-                <span>Delete Invoice</span>
+                <span>Delete</span>
               </>
             )}
           </button>
@@ -122,46 +148,21 @@ const DeleteConfirmationModal: React.FC<DeleteModalProps> = ({
 
 const AllInvoices: React.FC = () => {
   const [invoices, setInvoices] = useState<InvoiceData[]>([]);
-  const [businessData, setBusinessData] = useState<BusinessData | null>(null);
-  const [profileData, setProfileData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [totalInvoices, setTotalInvoices] = useState<number>(0);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const [tab, setTab] = useState<Tab>('all');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [search, setSearch] = useState('');
+
   const [deleteModal, setDeleteModal] = useState<{
     isOpen: boolean;
     invoiceId: string;
-    invoiceName: string;
   }>({
     isOpen: false,
-    invoiceId: '',
-    invoiceName: ''
+    invoiceId: ''
   });
-
-  // Fetch business and profile data once on mount
-  useEffect(() => {
-    const fetchBusinessAndProfile = async () => {
-      try {
-        const [businessResponse, profileResponse] = await Promise.all([
-          axios.get(`${import.meta.env.VITE_AUTH_SERVICE_URL}api/get-business`, {
-            headers: { 'Content-Type': 'application/json' },
-            withCredentials: true,
-          }),
-          axios.get(`${import.meta.env.VITE_AUTH_SERVICE_URL}api/profile`, {
-            headers: { 'Content-Type': 'application/json' },
-            withCredentials: true,
-          })
-        ]);
-
-        setBusinessData(businessResponse.data);
-        setProfileData(profileResponse.data);
-      } catch (error) {
-        console.error('Failed to fetch business/profile data:', error);
-        toast.error('Failed to load business information');
-      }
-    };
-
-    fetchBusinessAndProfile();
-  }, []);
 
   useEffect(() => {
     fetchInvoices();
@@ -173,17 +174,13 @@ const AllInvoices: React.FC = () => {
       const response = await axios.get('http://localhost:5004/api/get-invoices', {
         withCredentials: true,
       });
-      
-      console.log('Fetched invoices data:', response.data); // Debug log
-      setInvoices(response.data.invoices || response.data);
-      setTotalInvoices(response.data?.length || 0);
+      const list = response.data?.invoices || response.data;
+      setInvoices(Array.isArray(list) ? list : []);
     } catch (error: any) {
       console.error('Fetch invoices error:', error);
-      // Handle 404 gracefully (no invoices) - no toast for empty state
+      // 404 means no invoices yet, which is an empty state and not an error
       if (error.response?.status === 404) {
-        console.log('No invoices found (404) - treating as empty');
         setInvoices([]);
-        setTotalInvoices(0);
       } else {
         toast.error('Failed to fetch invoices');
       }
@@ -192,160 +189,141 @@ const AllInvoices: React.FC = () => {
     }
   };
 
-  const exportInvoiceToPDF = (invoice: InvoiceData, profile: ProfileData | null, business: BusinessData | null) => {
-    const doc = new jsPDF();
-    
-    // Company Header
-    const companyName = profile?.nameOfBusiness || 'TeX-Technology Extreme';
-    const logoUrl = profile?.profilePicture || '/default-logo.png';
-    const address1 = business?.place || 'Plot 1234';
-    const address2 = business?.businessDescription || 'Box 3456, Phakalane';
-    const email = profile?.emailBusiness || 'tex@robotics.bw';
-    const location = business?.businessNature || 'Fair Grounds';
-    
-    // Add logo if available (fetch and add as base64)
-    if (logoUrl && logoUrl !== '/default-logo.png') {
-      // For simplicity, assume logo is accessible; in production, fetch as base64
-      doc.addImage(logoUrl, 'PNG', 14, 20, 30, 30);
-    }
-    
-    doc.setFontSize(16);
-    doc.text(companyName, 50, 25);
-    doc.setFontSize(10);
-    doc.text(address1, 50, 35);
-    doc.text(address2, 50, 40);
-    doc.text(email, 50, 45);
-    doc.text(location, 50, 50);
-    
-    // Invoice Header
-    doc.setFontSize(18);
-    doc.text('INVOICE', 105, 70, { align: 'center' });
-    const invoiceDate = invoice.date || invoice.createdAt;
-    if (invoiceDate) {
-      doc.setFontSize(12);
-      doc.text(`Date: ${new Date(invoiceDate).toLocaleDateString()}`, 105, 80, { align: 'center' });
-    }
-    doc.text(`Invoice #: ${invoice.invoiceNumber || invoice._id.slice(-6)}`, 105, 85, { align: 'center' });
-    if (invoice.dueDate) {
-      doc.text(`Due Date: ${new Date(invoice.dueDate).toLocaleDateString()}`, 105, 90, { align: 'center' });
-    }
-    if (invoice.status) {
-      doc.text(`Status: ${invoice.status.toUpperCase()}`, 105, 95, { align: 'center' });
-    }
-    if (invoice.customerName) {
-      doc.text(`Customer: ${invoice.customerName}`, 14, 100);
-    }
-    
-    // Items Table
-    let yPosition = 110;
-    doc.setFontSize(14);
-    doc.text('Product', 14, yPosition);
-    doc.text('Qty', 80, yPosition);
-    doc.text('Price (P)', 100, yPosition);
-    doc.text('Unit', 140, yPosition);
-    
-    yPosition += 5;
-    invoice.fields?.forEach((item) => {
-      doc.setFontSize(10);
-      doc.text(item.field3.toString(), 14, yPosition);
-      doc.text(item.field1, 80, yPosition);
-      doc.text(item.field4.toFixed(2), 100, yPosition);
-      doc.text(item.field2, 140, yPosition);
-      yPosition += 7;
+  // ───────────── filtering ─────────────
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return invoices
+      .filter((inv) => {
+        const input = isInputInvoice(inv);
+        if (tab === 'input' && !input) return false;
+        if (tab === 'output' && input) return false;
+
+        const day = invoiceDay(inv);
+        if (from && (!day || day < from)) return false;
+        if (to && (!day || day > to)) return false;
+
+        if (q) {
+          const haystack = [
+            inv.invoiceNumber,
+            inv.supplierInvoiceNumber,
+            partyName(inv),
+            inv.counterpartyTin
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (invoiceDay(b) > invoiceDay(a) ? 1 : invoiceDay(b) < invoiceDay(a) ? -1 : 0));
+  }, [invoices, tab, from, to, search]);
+
+  const summary = useMemo(() => {
+    const s = { outCount: 0, inCount: 0, outVat: 0, inVat: 0, reverseVat: 0 };
+    filtered.forEach((inv) => {
+      if (isInputInvoice(inv)) {
+        s.inCount += 1;
+        s.inVat += toNum(inv.vat);
+        s.reverseVat += toNum(inv.reverseChargeVat);
+      } else {
+        s.outCount += 1;
+        s.outVat += toNum(inv.vat);
+      }
     });
-    
-    // Totals Section
-    const totalY = yPosition + 10;
-    doc.setDrawColor(0, 0, 0);
-    doc.setLineWidth(0.5);
-    doc.line(14, totalY - 2, 195, totalY - 2); // Divider line
-    
-    yPosition = totalY + 5;
-    doc.setFontSize(12);
-    doc.text(`Subtotal: BWP ${parseFloat(invoice.addition || '0').toFixed(2)}`, 100, yPosition, { align: 'right' });
-    yPosition += 7;
-    doc.text(`VAT: BWP ${parseFloat(invoice.vat || '0').toFixed(2)}`, 100, yPosition, { align: 'right' });
-    yPosition += 7;
-    doc.text(`Total: BWP ${parseFloat(invoice.totalSum || '0').toFixed(2)}`, 100, yPosition, { align: 'right' });
-    
-    // Security
-    yPosition += 10;
-    doc.text(`Ref: ${invoice.invoiceNumber || invoice._id.slice(-6)}`, 14, yPosition);
-    yPosition += 7;
-    doc.text(`Seller: ${invoice.seller || profile?.nameOfBusiness || 'Jb-1671'}`, 14, yPosition);
-    
-    // Footer
-    yPosition += 15;
-    doc.setFontSize(8);
-    doc.text('Powered by Aselar, a TeX product.', 105, yPosition, { align: 'center' });
-    yPosition += 5;
-    doc.text('Thank you for your business!', 105, yPosition + 5, { align: 'center' });
-    
-    // Save PDF
-    const fileName = `Invoice_${invoice.invoiceNumber || invoice._id.slice(-8)}_${new Date().toISOString().slice(0, 10)}.pdf`;
-    doc.save(fileName);
+    return s;
+  }, [filtered]);
+
+  const setMonth = (offset: number) => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+    const end = new Date(now.getFullYear(), now.getMonth() + offset + 1, 0);
+    setFrom(ymd(start));
+    setTo(ymd(end));
   };
 
-  const handleDownload = (index: number) => {
-    const invoice = invoices[index];
-    if (!invoice || !profileData || !businessData) {
-      toast.error('Missing invoice or business data');
+  const clearFilters = () => {
+    setFrom('');
+    setTo('');
+    setSearch('');
+    setTab('all');
+  };
+
+  const filtersActive = !!(from || to || search || tab !== 'all');
+
+  // ───────────── CSV export of the filtered list ─────────────
+  const handleExportCsv = () => {
+    if (filtered.length === 0) {
+      toast.error('Nothing to export for these filters');
       return;
     }
-    
-    exportInvoiceToPDF(invoice, profileData, businessData);
-    toast.success('PDF downloaded!');
+
+    const headers = [
+      'Direction', 'Invoice No', 'Supplier Invoice No', 'Invoice Date', 'Counterparty TIN', 'Counterparty Name',
+      'Currency', 'Standard-rated (BWP)', 'Zero-rated (BWP)', 'Exempt (BWP)', 'Net (BWP)', 'VAT (BWP)',
+      'Reverse-charge VAT (BWP)', 'Total (BWP)', 'Purchase Type', 'Status'
+    ];
+
+    const rows = filtered.map((inv) => {
+      const input = isInputInvoice(inv);
+      return [
+        csvText(input ? 'Input' : 'Output'),
+        csvText(inv.invoiceNumber || ''),
+        csvText(inv.supplierInvoiceNumber || ''),
+        csvText(invoiceDay(inv)),
+        csvTin(inv.counterpartyTin || ''),
+        csvText(partyName(inv)),
+        csvText((inv.currency || 'BWP').toUpperCase()),
+        csvNum(toNum(inv.standardRatedAmount)),
+        csvNum(toNum(inv.zeroRatedAmount)),
+        csvNum(toNum(inv.exemptAmount)),
+        csvNum(toNum(inv.addition)),
+        csvNum(toNum(inv.vat)),
+        csvNum(toNum(inv.reverseChargeVat)),
+        csvNum(toNum(inv.totalSum)),
+        csvText(input ? inv.purchaseType || 'local' : ''),
+        csvText(inv.status || '')
+      ].join(',');
+    });
+
+    const csv = [headers.join(','), ...rows].join('\r\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `invoices-${from || 'all'}-to-${to || 'all'}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
-  const openDeleteModal = (invoiceId: string, invoiceName: string) => {
-    setDeleteModal({
-      isOpen: true,
-      invoiceId,
-      invoiceName
-    });
+  // ───────────── delete ─────────────
+  const openDeleteModal = (invoiceId: string) => {
+    setDeleteModal({ isOpen: true, invoiceId });
   };
 
   const closeDeleteModal = () => {
-    setDeleteModal({
-      isOpen: false,
-      invoiceId: '',
-      invoiceName: ''
-    });
+    setDeleteModal({ isOpen: false, invoiceId: '' });
   };
 
   const handleDelete = async () => {
     const { invoiceId } = deleteModal;
     setDeletingId(invoiceId);
-    
+
     try {
       await axios.delete(`http://localhost:5004/api/invoices/${invoiceId}`, {
         withCredentials: true,
       });
-      toast.success('Invoice deleted successfully!');
+      toast.success('Deleted successfully!');
       fetchInvoices();
       closeDeleteModal();
     } catch (error: any) {
       console.error(error);
-      toast.error(`Failed to delete invoice: ${error.response?.data?.message || error.message}`);
+      toast.error(`Failed to delete: ${error.response?.data?.message || error.message}`);
     } finally {
       setDeletingId(null);
     }
-  };
-
-  const formatDate = (dateString?: string) => {
-    if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric'
-    });
-  };
-
-  const formatFileSize = (invoice: InvoiceData) => {
-    const itemCount = invoice.fields?.length || 0;
-    const baseSize = 2.5;
-    const itemSize = itemCount * 0.3;
-    return `${(baseSize + itemSize).toFixed(1)} KB`;
   };
 
   if (loading) {
@@ -361,15 +339,27 @@ const AllInvoices: React.FC = () => {
     <div className={styles.cover}>
       <div className={styles.topTitles}>
         <div className={styles.headerLeft}>
-          <h2 className={styles.pageTitle}>Invoice Manager</h2>
+          <h2 className={styles.pageTitle}>Invoices &amp; Purchases</h2>
           <div className={styles.statsCards}>
             <div className={styles.statCard}>
-              <span className={styles.statNumber}>{totalInvoices}</span>
-              <span className={styles.statLabel}>Total Invoices</span>
+              <span className={styles.statNumber}>{summary.outCount}</span>
+              <span className={styles.statLabel}>Sales invoices</span>
+              <span className={styles.statSub}>VAT P{money(summary.outVat)}</span>
             </div>
+            <div className={styles.statCard}>
+              <span className={styles.statNumber}>{summary.inCount}</span>
+              <span className={styles.statLabel}>Purchase records</span>
+              <span className={styles.statSub}>VAT P{money(summary.inVat)}</span>
+            </div>
+            {summary.reverseVat > 0 && (
+              <div className={styles.statCard}>
+                <span className={styles.statNumber}>P{money(summary.reverseVat)}</span>
+                <span className={styles.statLabel}>Reverse-charge VAT</span>
+              </div>
+            )}
           </div>
         </div>
-        
+
         <div className={styles.headerActions}>
           <Link to="/invoice">
             <button className={styles.buttonInvoice}>New Invoice</button>
@@ -384,127 +374,155 @@ const AllInvoices: React.FC = () => {
         <div className={styles.noDataContainer}>
           <div className={styles.noDataIcon}>📄</div>
           <h3>No invoices found</h3>
-          <p>You haven't created any invoices yet.</p>
-          <Link to="/quick-invoice">
+          <p>You haven't created any invoices or purchase records yet.</p>
+          <Link to="/invoice">
             <button className={styles.createButton}>Create Your First Invoice</button>
           </Link>
         </div>
       ) : (
         <>
-          <div className={styles.invoicesGrid}>
-            {invoices.map((invoice, index) => (
-              <div key={invoice._id} className={styles.invoiceCard}>
-                <div className={styles.cardPreview}>
-                  <div className={styles.wrapper}>
-                    <div className={styles.addressPlusLogo}>
-                      <img src={profileData?.profilePicture || '/default-logo.png'} alt={`${profileData?.nameOfBusiness || 'Company'} logo`} className={styles.logo} />
-                      <div className={styles.text}>
-                        <h4>{profileData?.nameOfBusiness || 'TeX-Technology Extreme'}</h4>
-                        <h4>{businessData?.place || 'Plot 1234'}</h4>
-                        <h4>{businessData?.businessDescription || 'Box 3456, Phakalane'}</h4>
-                        <h4>{profileData?.emailBusiness || 'tex@robotics.bw'}</h4>
-                        <h4>{businessData?.businessNature || 'Fair Grounds'}</h4>
-                      </div>
-                    </div>
+          <div className={styles.filterBar}>
+            <div className={styles.tabs}>
+              <button
+                className={`${styles.tab} ${tab === 'all' ? styles.tabActive : ''}`}
+                onClick={() => setTab('all')}
+              >All</button>
+              <button
+                className={`${styles.tab} ${tab === 'output' ? styles.tabActive : ''}`}
+                onClick={() => setTab('output')}
+              >Sales (Output)</button>
+              <button
+                className={`${styles.tab} ${tab === 'input' ? styles.tabActive : ''}`}
+                onClick={() => setTab('input')}
+              >Purchases (Input)</button>
+            </div>
 
-                    <div className={styles.invoiceHeader}>
-                      <h3>INVOICE</h3>
-                      {invoice.date && (
-                        <h4>Date: {formatDate(invoice.date)}</h4>
-                      )}
-                      {invoice.dueDate && (
-                        <h4>Due: {formatDate(invoice.dueDate)}</h4>
-                      )}
-                      {invoice.status && (
-                        <h4 className={styles.statusText}>Status: {invoice.status.toUpperCase()}</h4>
-                      )}
-                      <h4>Invoice ID: {invoice.invoiceNumber || invoice._id.slice(-6)}</h4>
-                    </div>
-            
-                    <div className={styles.items}>
-                      <h4>Product</h4>
-                      <h4>Qty</h4>
-                      <h4>Price(P)</h4>
-                      <h4>Unit</h4>
-                    </div>
-            
-                    {invoice.fields && invoice.fields.length > 0 ? (
-                      <div className={styles.itemsContainer}>
-                        {invoice.fields.map((item, itemIndex) => (
-                          <div key={item._id || `item-${itemIndex}`} className={styles.contentsOfInvoices}>
-                            <div className={styles.productName}>{item.field3}</div>
-                            <div className={styles.quantity}>{item.field1}</div>
-                            <div className={styles.unit}>{item.field2}</div>
-                            <div className={styles.price}>{item.field4}</div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className={styles.noProducts}>No products found.</p>
-                    )}
-            
-                    <div className={styles.divider}></div>
-                    
-                    <div className={styles.adding}>
-                    <div className={styles.total}>
-                        <h4 className={styles.totalHeader}>Subtotal-P</h4>
-                        <div className={styles.totalAmount}>BWP {invoice.addition || '0'}</div>
-                      </div>
-                    <div className={styles.total}>
-                        <h4 className={styles.totalHeader}>Vat-P</h4>
-                        <div className={styles.totalAmount}>BWP {invoice.vat || '0'}</div>
-                      </div>
-                      <div className={styles.total}>
-                        <h4 className={styles.totalHeader}>Total-P</h4>
-                        <div className={styles.totalAmount}>BWP {invoice.totalSum || '0'}</div>
-                      </div>
-                    </div>
-            
-                    <div className={styles.security}>
-                      <h4>Ref: {invoice.invoiceNumber || invoice._id.slice(-6)}</h4>
-                      <h4>Seller: {invoice.seller || profileData?.nameOfBusiness || 'Jb-1671'}</h4>
-                    </div>
-                    
-                    <div className={styles.footer}>
-                      <p className={styles.tag}>Powered by Aselar, a TeX product.</p>
-                      <p className={styles.thankYou}>Thank you for your business!</p>
-                    </div>
-                  </div>
-                </div>
+            <div className={styles.filterFields}>
+              <label className={styles.filterField}>
+                <span>From</span>
+                <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+              </label>
+              <label className={styles.filterField}>
+                <span>To</span>
+                <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+              </label>
+              <label className={`${styles.filterField} ${styles.searchField}`}>
+                <span>Search</span>
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="number, name or TIN"
+                />
+              </label>
+            </div>
 
-                <div className={styles.cardInfo}>
-                  <h4 className={styles.cardTitle}>Invoice {invoice.invoiceNumber || invoice._id.slice(-8)}</h4>
-                  <div className={styles.cardMeta}>
-                    <span className={styles.cardSize}>{formatFileSize(invoice)}</span>
-                    <span className={styles.cardDate}>{formatDate(invoice.createdAt || invoice.date)}</span>
-                  </div>
-                </div>
-                
-                <div className={styles.cardActions}>
-                  <button 
-                    className={`${styles.actionButton} ${styles.downloadButton}`}
-                    onClick={() => handleDownload(index)}
-                    title="Download PDF"
-                  >
-                    <FontAwesomeIcon icon={faDownload} />
-                  </button>
-                  
-                  <button
-                    className={`${styles.actionButton} ${styles.deleteButton}`}
-                    onClick={() => openDeleteModal(invoice._id, `Invoice ${invoice.invoiceNumber || invoice._id.slice(-8)}`)}
-                    disabled={!!deletingId}
-                    title="Delete Invoice"
-                  >
-                    {deletingId === invoice._id ? (
-                      <ClipLoader size={16} color="#fff" />
-                    ) : (
-                      <FontAwesomeIcon icon={faTrash} />
-                    )}
-                  </button>
-                </div>
-              </div>
-            ))}
+            <div className={styles.filterButtons}>
+              <button className={styles.chip} onClick={() => setMonth(0)}>This month</button>
+              <button className={styles.chip} onClick={() => setMonth(-1)}>Last month</button>
+              {filtersActive && (
+                <button className={styles.chip} onClick={clearFilters}>Clear</button>
+              )}
+              <button className={styles.exportButton} onClick={handleExportCsv}>
+                <FontAwesomeIcon icon={faFileCsv} />
+                <span>Export CSV</span>
+              </button>
+            </div>
           </div>
+
+          {filtered.length === 0 ? (
+            <div className={styles.noMatch}>No records match these filters.</div>
+          ) : (
+            <div className={styles.list}>
+              <div className={`${styles.row} ${styles.rowHead}`}>
+                <span>Type</span>
+                <span>Number</span>
+                <span>Counterparty</span>
+                <span>Date</span>
+                <span className={styles.num}>Net (BWP)</span>
+                <span className={styles.num}>VAT (BWP)</span>
+                <span className={styles.num}>Total (BWP)</span>
+                <span>Status</span>
+                <span></span>
+              </div>
+
+              {filtered.map((inv) => {
+                const input = isInputInvoice(inv);
+                const name = partyName(inv);
+                return (
+                  <div key={inv._id} className={styles.row}>
+                    <span data-label="Type">
+                      <span className={`${styles.badge} ${input ? styles.badgeInput : styles.badgeOutput}`}>
+                        {input ? 'Purchase' : 'Sale'}
+                      </span>
+                    </span>
+
+                    <span data-label="Number" className={styles.cellMain}>
+                      <strong>{inv.invoiceNumber || inv._id.slice(-6)}</strong>
+                      {input && inv.supplierInvoiceNumber && (
+                        <small>Supplier: {inv.supplierInvoiceNumber}</small>
+                      )}
+                    </span>
+
+                    <span data-label="Counterparty" className={styles.cellMain}>
+                      <strong>{name || '—'}</strong>
+                      <small>{inv.counterpartyTin ? `TIN ${inv.counterpartyTin}` : 'No TIN'}</small>
+                    </span>
+
+                    <span data-label="Date">{formatDate(inv.date || inv.createdAt)}</span>
+
+                    <span data-label="Net" className={styles.num}>
+                      {money(toNum(inv.addition))}
+                      {inv.currency && inv.currency !== 'BWP' && <small>{inv.currency}</small>}
+                    </span>
+
+                    <span data-label="VAT" className={styles.num}>
+                      {money(toNum(inv.vat))}
+                      {inv.reverseCharge && <small>RC {money(toNum(inv.reverseChargeVat))}</small>}
+                    </span>
+
+                    <span data-label="Total" className={`${styles.num} ${styles.totalCell}`}>
+                      {money(toNum(inv.totalSum))}
+                    </span>
+
+                    <span data-label="Status">
+                      {inv.status ? (
+                        <span className={`${styles.status} ${styles['status_' + inv.status] || ''}`}>
+                          {inv.status}
+                        </span>
+                      ) : '—'}
+                    </span>
+
+                    <span className={styles.rowActions}>
+                      <Link
+                        to={`/invoice-template?id=${inv._id}`}
+                        className={`${styles.actionButton} ${styles.viewButton}`}
+                        title="Open"
+                      >
+                        <FontAwesomeIcon icon={faEye} />
+                      </Link>
+                      <button
+                        className={`${styles.actionButton} ${styles.rowDelete}`}
+                        onClick={() => openDeleteModal(inv._id)}
+                        disabled={!!deletingId}
+                        title="Delete"
+                      >
+                        {deletingId === inv._id ? (
+                          <ClipLoader size={16} color="#fff" />
+                        ) : (
+                          <FontAwesomeIcon icon={faTrash} />
+                        )}
+                      </button>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <p className={styles.listFoot}>
+            Showing {filtered.length} of {invoices.length} records
+          </p>
         </>
       )}
 

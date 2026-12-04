@@ -259,24 +259,33 @@ const invoice = asyncHandler(async (req, res) => {
   }
 });
 
-// getInvoice unchanged
+// getInvoice – latest invoice, or a specific one with ?id=
 const getInvoice = asyncHandler(async (req, res) => {
   console.log('👤 User from middleware:', req.user ? `ID: ${req.user._id}` : 'MISSING');
   try {
     await connectDB();
 
     const Invoice = require("../models/invoiceModel.js");
+    const { id } = req.query;
 
-    const recentInvoice = await Invoice.findOne({ user: req.user._id }).sort({ createdAt: -1 });
+    let found;
+    if (id) {
+      if (!mongoose.isValidObjectId(id)) {
+        return res.status(400).json({ message: "Invalid invoice id" });
+      }
+      found = await Invoice.findOne({ _id: id, user: req.user._id });
+    } else {
+      found = await Invoice.findOne({ user: req.user._id }).sort({ createdAt: -1 });
+    }
 
-    if (!recentInvoice) {
+    if (!found) {
       return res.status(404).json({ message: "No invoices found" });
     }
 
-    res.status(200).json(recentInvoice);
+    res.status(200).json(found);
   } catch (error) {
-    console.error("Error fetching the latest invoice:", error);
-    res.status(500).json({ message: "Error fetching the latest invoice" });
+    console.error("Error fetching the invoice:", error);
+    res.status(500).json({ message: "Error fetching the invoice" });
   }
 });
 

@@ -267,7 +267,7 @@ const Invoice:React.FC = () => {
       localStorage.removeItem('invoiceMeta');
       localStorage.removeItem('addition');
 
-      navigate("/invoice-template")
+            navigate(`/invoice-template?id=${load._id}`)
   } catch (error) {
       console.log(error);
       toast.error("Network error, please try again")

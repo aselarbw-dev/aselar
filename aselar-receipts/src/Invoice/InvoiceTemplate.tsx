@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FileText, Send, Download, Printer } from 'lucide-react';
+import { Send, MessageCircle, QrCode, Printer, FileSpreadsheet } from 'lucide-react';
 import Modal from 'react-modal';
 import jsQR from 'jsqr'; // For QR code scanning
+import { useSearchParams } from 'react-router-dom';
 import styles from './InvoiceTemplate.module.css';
+import invoiceCss from './InvoiceTemplate.module.css?inline'; // same stylesheet as a string, for the PDF html
 import ReactDOMServer from 'react-dom/server';
 import InvoiceSMSModal from './InvoiceSMSModal';
 import InvoiceWhatsAppModal from './InvoiceWhatsAppModal';
@@ -12,12 +14,17 @@ import beep from "../assets/beep-329314.mp3"
 // Bind modal to app element for accessibility
 Modal.setAppElement('#root');
 
+type TaxCategory = 'standard' | 'zero' | 'exempt';
+
 interface InvoiceItem {
   field1: string;
   field2: string;
   field3: number;
   field4: number;
-  _id: string;
+  taxCategory?: TaxCategory;
+  lineNet?: number;
+  lineVat?: number;
+  _id?: string;
 }
 
 interface InvoiceData {
@@ -28,9 +35,24 @@ interface InvoiceData {
   fields: InvoiceItem[];
   addition?: string;
   date?: string;
+  dueDate?: string;
   createdAt?: string;
   updatedAt?: string;
   user?: string;
+  direction?: 'output' | 'input';
+  counterpartyName?: string;
+  counterpartyTin?: string;
+  supplierInvoiceNumber?: string;
+  currency?: string;
+  exchangeRate?: number;
+  rateSource?: 'none' | 'api' | 'manual';
+  foreignSubtotal?: number;
+  purchaseType?: 'local' | 'imported';
+  reverseCharge?: boolean;
+  reverseChargeVat?: number;
+  businessName?: string;
+  businessTin?: string;
+  businessVatNumber?: string;
   __v?: number;
 }
 
@@ -58,6 +80,10 @@ interface ProfileData {
   emailBusiness: string;
   businessPhone: string;
   profilePicture: string;
+  place?: string;
+  city?: string;
+  businessTin?: string;
+  vatRegistrationNumber?: string;
 }
 
 interface ReceiversData {
@@ -68,7 +94,395 @@ interface ReceiversData {
   preparedBy: string;
 }
 
+// ───────────── helpers ─────────────
+const VAT_RATE = 0.14;
+
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+const toNum = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  const n = parseFloat(String(v ?? '').replace(/[^0-9.-]+/g, ''));
+  return Number.isFinite(n) ? n : 0;
+};
+
+const money = (n: number) =>
+  n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const bwp = (n: number) => `P${money(n)}`;
+
+// Dates are stored as UTC midnight (from the date picker), so format in UTC
+const formatDate = (d?: string) => {
+  if (!d) return '';
+  const dt = new Date(d);
+  if (isNaN(dt.getTime())) return '';
+  return dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+};
+
+const isoDate = (d?: string) => {
+  if (!d) return '';
+  const dt = new Date(d);
+  return isNaN(dt.getTime()) ? '' : dt.toISOString().slice(0, 10);
+};
+
+const CATEGORY_LABEL: Record<TaxCategory, string> = { standard: '14%', zero: '0%', exempt: 'Exempt' };
+const CATEGORY_NAME: Record<TaxCategory, string> = { standard: 'Standard', zero: 'Zero-rated', exempt: 'Exempt' };
+
+const optionalJson = async (request: Promise<Response>) => {
+  try {
+    const res = await request;
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+};
+
+// ───────────── view model (single source for screen, PDF and Excel) ─────────────
+interface LineView {
+  no: number;
+  name: string;
+  description: string;
+  qty: number;
+  unit: number; // in invoice currency
+  category: TaxCategory;
+  net: number;  // BWP
+  vat: number;  // BWP
+}
+
+interface InvoiceView {
+  isInput: boolean;
+  number: string;
+  date: string;
+  dueDate: string;
+  partyName: string;
+  partyTin: string;
+  contactName: string;
+  contactPhone: string;
+  contactEmail: string;
+  supplierInvoiceNumber: string;
+  purchaseType: 'local' | 'imported';
+  isReverse: boolean;
+  currency: string;
+  rate: number;
+  rateSource: string;
+  foreignSubtotal: number;
+  lines: LineView[];
+  standard: number;
+  zero: number;
+  exempt: number;
+  subtotal: number;
+  vat: number;
+  reverseVat: number;
+  total: number;
+  issuer: {
+    name: string;
+    tin: string;
+    vat: string;
+    phone: string;
+    email: string;
+    address: string;
+    logo: string;
+  };
+}
+
+const buildView = (
+  inv: InvoiceData,
+  profile: ProfileData | null,
+  business: BusinessData | null,
+  receiver: ReceiversData | null
+): InvoiceView => {
+  const isInput = inv.direction === 'input';
+  const currency = (inv.currency || 'BWP').toUpperCase();
+  const rate = currency === 'BWP' ? 1 : inv.exchangeRate || 1;
+
+  const lines: LineView[] = (inv.fields || []).map((f, i) => {
+    const category: TaxCategory = f.taxCategory || 'standard';
+    const qty = toNum(f.field3);
+    const unit = toNum(f.field4);
+    // Older invoices have no stored line amounts, so fall back to calculating them
+    const net = f.lineNet && f.lineNet > 0 ? f.lineNet : round2(qty * unit * rate);
+    const vat = category === 'standard' ? (f.lineVat && f.lineVat > 0 ? f.lineVat : round2(net * VAT_RATE)) : 0;
+    return { no: i + 1, name: f.field1, description: f.field2, qty, unit, category, net, vat };
+  });
+
+  const sumBy = (c: TaxCategory) => round2(lines.filter((l) => l.category === c).reduce((s, l) => s + l.net, 0));
+  const standard = sumBy('standard');
+  const zero = sumBy('zero');
+  const exempt = sumBy('exempt');
+
+  const subtotal = toNum(inv.addition) || round2(standard + zero + exempt);
+  const vat = toNum(inv.vat);
+  const total = toNum(inv.totalSum) || round2(subtotal + vat);
+
+  const savedName = (inv.counterpartyName || '').trim();
+  const receiverMatches =
+    !isInput &&
+    !!receiver &&
+    (!savedName || savedName.toLowerCase() === (receiver.companyName || '').trim().toLowerCase());
+  const contact = receiverMatches ? receiver : null;
+
+  const dueDate =
+    inv.dueDate ||
+    (inv.date ? new Date(new Date(inv.date).getTime() + 30 * 24 * 60 * 60 * 1000).toISOString() : '');
+
+  return {
+    isInput,
+    number: inv.invoiceNumber,
+    date: inv.date || inv.createdAt || '',
+    dueDate,
+    partyName: savedName || (!isInput ? receiver?.companyName || receiver?.addressedTo || '' : ''),
+    partyTin: (inv.counterpartyTin || '').trim(),
+    contactName: contact?.addressedTo || '',
+    contactPhone: contact?.phone || '',
+    contactEmail: contact?.email || '',
+    supplierInvoiceNumber: inv.supplierInvoiceNumber || '',
+    purchaseType: inv.purchaseType === 'imported' ? 'imported' : 'local',
+    isReverse: !!inv.reverseCharge,
+    currency,
+    rate,
+    rateSource: inv.rateSource || 'none',
+    foreignSubtotal: inv.foreignSubtotal || 0,
+    lines,
+    standard,
+    zero,
+    exempt,
+    subtotal,
+    vat,
+    reverseVat: inv.reverseChargeVat || 0,
+    total,
+    issuer: {
+      name: inv.businessName || profile?.nameOfBusiness || '',
+      tin: inv.businessTin || profile?.businessTin || '',
+      vat: inv.businessVatNumber || profile?.vatRegistrationNumber || '',
+      phone: profile?.businessPhone || '',
+      email: profile?.emailBusiness || '',
+      address: [business?.place ?? profile?.place, profile?.city].filter(Boolean).join(', '),
+      logo: profile?.profilePicture || '',
+    },
+  };
+};
+
+// ───────────── Excel (CSV) export ─────────────
+const csvCell = (v: string | number): string => {
+  let s = String(v ?? '');
+  // stop typed text being run as a formula in Excel
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+// all-digit TINs would lose leading zeros in Excel, so force them to text
+const tinCell = (tin: string): string => (/^\d+$/.test(tin) ? `"=""${tin}"""` : csvCell(tin));
+
+const CSV_HEADERS = [
+  'Direction', 'Invoice No', 'Supplier Invoice No', 'Invoice Date', 'Counterparty TIN', 'Counterparty Name',
+  'Line', 'Item', 'Description', 'Tax Category', 'Qty', 'Unit Price', 'Currency', 'Exchange Rate',
+  'Line Net (BWP)', 'Line VAT (BWP)', 'Reverse Charge', 'Purchase Type',
+];
+
+const buildCsv = (view: InvoiceView): string => {
+  const rows = view.lines.map((l) =>
+    [
+      csvCell(view.isInput ? 'Input' : 'Output'),
+      csvCell(view.number),
+      csvCell(view.supplierInvoiceNumber),
+      csvCell(isoDate(view.date)),
+      tinCell(view.partyTin),
+      csvCell(view.partyName),
+      csvCell(l.no),
+      csvCell(l.name),
+      csvCell(l.description),
+      csvCell(CATEGORY_NAME[l.category]),
+      csvCell(l.qty),
+      csvCell(l.unit.toFixed(2)),
+      csvCell(view.currency),
+      csvCell(view.rate),
+      csvCell(l.net.toFixed(2)),
+      csvCell(l.vat.toFixed(2)),
+      csvCell(view.isReverse ? 'Yes' : 'No'),
+      csvCell(view.isInput ? view.purchaseType : ''),
+    ].join(',')
+  );
+  return [CSV_HEADERS.join(','), ...rows].join('\r\n');
+};
+
+// ───────────── the document (pure – also rendered to a string for PDF/print) ─────────────
+interface DocProps {
+  view: InvoiceView;
+  bank: Banking | null;
+  sellerName?: string;
+}
+
+const InvoiceDocument: React.FC<DocProps> = ({ view, bank, sellerName }) => {
+  const { issuer } = view;
+  const foreign = view.currency !== 'BWP';
+  const title = view.isInput ? 'PURCHASE RECORD' : 'TAX INVOICE';
+  const hasBank = !view.isInput && !!bank && !!(bank.bankName || bank.accountNumber);
+  const showBreakdown = view.zero > 0 || view.exempt > 0;
+
+  const metaRows: [string, string][] = (view.isInput
+    ? [
+        ['Date', formatDate(view.date)],
+        ['Supplier Name', view.partyName],
+        ['Supplier TIN', view.partyTin],
+        ['Supplier Invoice No.', view.supplierInvoiceNumber],
+        ['Reference', view.number],
+        ['Purchase Type', view.purchaseType === 'imported' ? 'Imported' : 'Local'],
+      ]
+    : [
+        ['Date', formatDate(view.date)],
+        ['Customer Name', view.partyName],
+        ['Customer Contact Person', view.contactName],
+        ['Customer TIN', view.partyTin],
+        ['Invoice Reference', view.number],
+        ['Due Date', formatDate(view.dueDate)],
+        ['VAT Number', issuer.vat],
+        ['TIN', issuer.tin],
+      ]
+  ).filter(([, value]) => !!value) as [string, string][];
+
+  const taxLine = [
+    issuer.vat && `VAT Number – ${issuer.vat}`,
+    issuer.tin && `TIN – ${issuer.tin}`,
+  ].filter(Boolean).join('  |  ');
+
+  const contactLine = [
+    issuer.phone && `Tel: ${issuer.phone}`,
+    issuer.email && `Email: ${issuer.email}`,
+  ].filter(Boolean).join('  |  ');
+
+  return (
+    <div className={styles.sheet}>
+      <div className={styles.topRow}>
+        <table className={styles.metaTable}>
+          <tbody>
+            {metaRows.map(([label, value]) => (
+              <tr key={label}>
+                <th>{label}</th>
+                <td>{value}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className={styles.logoBox}>
+          {issuer.logo ? (
+            <img src={issuer.logo} alt="Company Logo" className={styles.logo} />
+          ) : (
+            <div className={styles.logoText}>{issuer.name}</div>
+          )}
+        </div>
+      </div>
+
+      <h2 className={styles.docTitle}>{title}</h2>
+
+      <div className={styles.tableWrap}>
+        <table className={styles.itemsTable}>
+          <thead>
+            <tr>
+              <th className={styles.colNo}>Item</th>
+              <th>Description</th>
+              <th className={styles.colNum}>Unit Price{foreign ? ` (${view.currency})` : ''}</th>
+              <th className={styles.colSmall}>VAT</th>
+              <th className={styles.colSmall}>Qty</th>
+              <th className={styles.colNum}>Total Price{foreign ? ' (BWP)' : ''}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {view.lines.length > 0 ? (
+              view.lines.map((l) => (
+                <tr key={l.no}>
+                  <td className={styles.cellCenter}>{l.no}</td>
+                  <td className={styles.cellDesc}>
+                    <div className={styles.itemName}>{l.name}</div>
+                    {l.description && <div className={styles.itemDesc}>{l.description}</div>}
+                  </td>
+                  <td className={styles.cellRight}>{foreign ? `${view.currency} ${money(l.unit)}` : bwp(l.unit)}</td>
+                  <td className={styles.cellCenter}>{CATEGORY_LABEL[l.category]}</td>
+                  <td className={styles.cellCenter}>{l.qty}</td>
+                  <td className={styles.cellRight}>{bwp(l.net)}</td>
+                </tr>
+              ))
+            ) : (
+              <tr>
+                <td colSpan={6} className={styles.noProducts}>No products found.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className={styles.bottomRow}>
+        <div className={styles.bankCol}>
+          {hasBank && bank && (
+            <div className={styles.bankBox}>
+              <div className={styles.bankTitle}>BANKING DETAILS</div>
+              {bank.bankName && <div><strong>Bank Name:</strong> {bank.bankName}</div>}
+              {bank.accountName && <div><strong>Account Name:</strong> {bank.accountName}</div>}
+              {bank.accountNumber && <div><strong>Account Number:</strong> {bank.accountNumber}</div>}
+              {bank.branchName && <div><strong>Branch:</strong> {bank.branchName}</div>}
+              {bank.swiftCode && <div><strong>SWIFT Code:</strong> {bank.swiftCode}</div>}
+            </div>
+          )}
+        </div>
+        <table className={styles.totalsTable}>
+          <tbody>
+            {showBreakdown && (
+              <tr><th>Standard-rated (14%)</th><td>{bwp(view.standard)}</td></tr>
+            )}
+            {showBreakdown && (
+              <tr><th>Zero-rated (0%)</th><td>{bwp(view.zero)}</td></tr>
+            )}
+            {showBreakdown && (
+              <tr><th>Exempt</th><td>{bwp(view.exempt)}</td></tr>
+            )}
+            <tr><th>Sub-Total</th><td>{bwp(view.subtotal)}</td></tr>
+            <tr><th>VAT (14%)</th><td>{bwp(view.vat)}</td></tr>
+            {view.isReverse && (
+              <tr><th>Reverse-charge VAT</th><td>{bwp(view.reverseVat)}</td></tr>
+            )}
+            <tr className={styles.grandTotal}><th>Total Price</th><td>{bwp(view.total)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      {foreign && (
+        <div className={styles.note}>
+          Invoice total {view.currency} {money(view.foreignSubtotal)} converted at 1 {view.currency} = BWP{' '}
+          {view.rate.toFixed(4)} ({view.rateSource === 'manual' ? 'manual rate' : 'market rate'}).
+        </div>
+      )}
+      {view.isReverse && (
+        <div className={styles.note}>
+          Reverse charge applies: no VAT was charged by the supplier. The VAT shown is self-assessed by the recipient.
+        </div>
+      )}
+
+      {!view.isInput && (
+        <div className={styles.terms}>
+          <div className={styles.termsTitle}>Ts &amp; Cs</div>
+          <ol>
+            <li>Payment is due within 30 days from the date of invoice.</li>
+            <li>Late payments may incur interest charges.</li>
+            <li>Please remit payment to the banking details provided above.</li>
+          </ol>
+        </div>
+      )}
+
+      {sellerName && <div className={styles.preparedBy}>Prepared by: {sellerName}</div>}
+
+      <div className={styles.docFooter}>
+        <div className={styles.docFooterName}>{issuer.name}</div>
+        {taxLine && <div>{taxLine}</div>}
+        {contactLine && <div>{contactLine}</div>}
+        {issuer.address && <div className={styles.docFooterAddress}>{issuer.address}</div>}
+      </div>
+    </div>
+  );
+};
+
+// ───────────── page ─────────────
 const InvoiceTemplate: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const invoiceId = searchParams.get('id');
+
   const [invoice, setInvoice] = useState<InvoiceData | null>(null);
   const [businessData, setBusinessData] = useState<BusinessData | null>(null);
   const [profileData, setProfileData] = useState<ProfileData | null>(null);
@@ -86,40 +500,43 @@ const InvoiceTemplate: React.FC = () => {
   let animationFrameId: number;
   const {sellerName}= useSellerContext();
 
-  useEffect(() => {
-    async function fetchLatestInvoice() {
+    useEffect(() => {
+    async function fetchInvoice() {
       try {
-            const token= localStorage.getItem('token');
+        const token = localStorage.getItem('token');
         setLoading(true);
-        const [invoiceResponse, businessResponse, profileResponse, receiversResponse, bankResponse] = await Promise.all([
-          fetch('http://localhost:5004/api/recent-invoice', { credentials: "include", headers: { 'Authorization': `Bearer ${token}` } }),
-          fetch(`${import.meta.env.VITE_AUTH_SERVICE_URL}/api/get-business`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" }),
-          fetch(`${import.meta.env.VITE_AUTH_SERVICE_URL}/api/profile`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" }),
-          fetch('http://localhost:5004/api/get-receiver', { headers: { 'Content-Type': 'application/json' }, credentials: "include" }),
-          fetch(`${import.meta.env.VITE_AUTH_SERVICE_URL}/api/user-banking`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })
+        setError("");
+
+        // works with or without a trailing slash in VITE_AUTH_SERVICE_URL
+        const AUTH = String(import.meta.env.VITE_AUTH_SERVICE_URL || '').replace(/\/+$/, '');
+
+        const invoiceUrl = `http://localhost:5004/api/recent-invoice${invoiceId ? `?id=${encodeURIComponent(invoiceId)}` : ''}`;
+        const profileUrl = `${AUTH}/api/profile`;
+
+        // invoice + profile are required; business, receiver and banking are optional
+        const [invoiceResponse, profileResponse, businessJson, receiverJson, bankingJson] = await Promise.all([
+          fetch(invoiceUrl, { credentials: "include", headers: { 'Authorization': `Bearer ${token}` } }),
+          fetch(profileUrl, { headers: { 'Content-Type': 'application/json' }, credentials: "include" }),
+          optionalJson(fetch(`${AUTH}/api/get-business`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
+          optionalJson(fetch('http://localhost:5004/api/get-receiver', { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
+          optionalJson(fetch(`${AUTH}/api/user-banking`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
         ]);
 
-        if (!invoiceResponse.ok) throw new Error('Failed to fetch invoice');
-        if (!businessResponse.ok) throw new Error('Failed to fetch business data');
-        if (!profileResponse.ok) throw new Error('Failed to fetch profile data');
-        if (!receiversResponse.ok) throw new Error('Failed to fetch receivers data');
-        if (!bankResponse.ok) throw new Error('Failed to fetch banking data');
+        if (!invoiceResponse.ok) {
+          const body = await invoiceResponse.json().catch(() => null);
+          throw new Error(body?.message || `Failed to fetch invoice (${invoiceResponse.status}) ${invoiceUrl}`);
+        }
+        if (!profileResponse.ok) {
+          throw new Error(`Failed to fetch profile data (${profileResponse.status}) ${profileUrl}`);
+        }
 
-        const [invoiceData, businessData, profileData, receiversData, bankingResponse] = await Promise.all([
-          invoiceResponse.json(),
-          businessResponse.json(),
-          profileResponse.json(),
-          receiversResponse.json(),
-          bankResponse.json()
-        ]);
-
-        const bankingData = bankingResponse.success ? bankingResponse.data : null;
+        const [invoiceData, profileJson] = await Promise.all([invoiceResponse.json(), profileResponse.json()]);
 
         setInvoice(invoiceData);
-        setBusinessData(businessData);
-        setProfileData(profileData);
-        setReceiver(receiversData);
-        setBank(bankingData);
+        setProfileData(profileJson);
+        setBusinessData(businessJson);
+        setReceiver(receiverJson);
+        setBank(bankingJson && bankingJson.success ? bankingJson.data : null);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'An error occurred');
         console.error('Error fetching data:', err);
@@ -128,8 +545,10 @@ const InvoiceTemplate: React.FC = () => {
       }
     }
 
-    fetchLatestInvoice();
-  }, []);
+    fetchInvoice();
+  }, [invoiceId]);
+
+  const view = invoice ? buildView(invoice, profileData, businessData, receiver) : null;
 
   // Start QR code scanner
   const startQRScanner = async () => {
@@ -187,41 +606,71 @@ const InvoiceTemplate: React.FC = () => {
     }
   };
 
+  // The document as self-contained html (stylesheet included) – used for PDF, send and print
+  const generateHTMLContent = () => {
+    if (!view) return '<p>No invoice data available.</p>';
+    const body = ReactDOMServer.renderToString(
+      <InvoiceDocument view={view} bank={bank} sellerName={sellerName} />
+    );
+    return `<style>${invoiceCss}</style>${body}`;
+  };
+
+  // Same payload for SMS, WhatsApp and QR
+  const buildRequestData = (extra: Record<string, unknown> = {}) => {
+    const htmlContent = generateHTMLContent();
+    if (!htmlContent) {
+      throw new Error('No invoice content to send');
+    }
+    return {
+      ...extra,
+      fields: invoice?.fields,
+      vat: invoice?.vat,
+      invoiceNumber: invoice?.invoiceNumber,
+      totalSum: invoice?.totalSum,
+      addition: invoice?.addition,
+      htmlContent,
+      companyInfo: {
+        nameOfBusiness: view?.issuer.name || profileData?.nameOfBusiness,
+        place: businessData?.place,
+        businessNature: businessData?.businessNature,
+        businessPhone: profileData?.businessPhone,
+        emailBusiness: profileData?.emailBusiness,
+        tin: view?.issuer.tin,
+        vatNumber: view?.issuer.vat,
+        logo: profileData?.profilePicture
+      },
+      clientInfo: {
+        companyName: view?.partyName || receiver?.companyName,
+        addressedTo: receiver?.addressedTo,
+        phone: receiver?.phone,
+        email: receiver?.email,
+        tin: view?.partyTin
+      },
+      bankingInfo: {
+        accountName: bank?.accountName,
+        bankName: bank?.bankName,
+        accountNumber: bank?.accountNumber,
+        branchName: bank?.branchName,
+        swiftCode: bank?.swiftCode
+      },
+      taxInfo: {
+        direction: view?.isInput ? 'input' : 'output',
+        invoiceDate: view?.date,
+        dueDate: view?.dueDate,
+        currency: view?.currency,
+        exchangeRate: view?.rate,
+        standardRatedAmount: view?.standard,
+        zeroRatedAmount: view?.zero,
+        exemptAmount: view?.exempt,
+        reverseCharge: view?.isReverse,
+        reverseChargeVat: view?.reverseVat
+      }
+    };
+  };
+
   const handleQRCode = async () => {
     try {
-      const htmlContent = generateHTMLContent();
-      if (!htmlContent) {
-        throw new Error('No invoice content to send');
-      }
-
-      const requestData = {
-        fields: invoice?.fields,
-        vat: invoice?.vat,
-        invoiceNumber: invoice?.invoiceNumber,
-        totalSum: invoice?.totalSum,
-        addition: invoice?.addition,
-        htmlContent,
-        companyInfo: {
-          nameOfBusiness: profileData?.nameOfBusiness,
-          place: businessData?.place,
-          businessNature: businessData?.businessNature,
-          businessPhone: profileData?.businessPhone,
-          emailBusiness: profileData?.emailBusiness
-        },
-        clientInfo: {
-          companyName: receiver?.companyName,
-          addressedTo: receiver?.addressedTo,
-          phone: receiver?.phone,
-          email: receiver?.email
-        },
-        bankingInfo: {
-          accountName: bank?.accountName,
-          bankName: bank?.bankName,
-          accountNumber: bank?.accountNumber,
-          branchName: bank?.branchName,
-          swiftCode: bank?.swiftCode
-        }
-      };
+      const requestData = buildRequestData();
 
       const response = await fetch('http://localhost:5004/api/generate-invoice-qr', {
         method: 'POST',
@@ -255,8 +704,47 @@ const InvoiceTemplate: React.FC = () => {
     stopQRScanner();
   };
 
+  // Print / Save as PDF: prints only the invoice, in a hidden frame
   const handlePrint = () => {
-    window.print();
+    if (!view) return;
+    const html = generateHTMLContent();
+    const iframe = document.createElement('iframe');
+    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+    document.body.appendChild(iframe);
+
+    const win = iframe.contentWindow;
+    if (!win) {
+      iframe.remove();
+      return;
+    }
+    const doc = win.document;
+    doc.open();
+    doc.write(
+      `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${view.number}</title></head><body style="margin:0">${html}</body></html>`
+    );
+    doc.close();
+
+    win.onafterprint = () => iframe.remove();
+    // give the logo a moment to load
+    setTimeout(() => {
+      win.focus();
+      win.print();
+    }, 400);
+  };
+
+  // Excel: one row per line item (opens directly in Excel)
+  const handleExportExcel = () => {
+    if (!view) return;
+    const csv = buildCsv(view);
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${view.number}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleSMSModalOpen = () => {
@@ -275,201 +763,9 @@ const InvoiceTemplate: React.FC = () => {
     setIsWhatsAppModalOpen(false);
   };
 
-  const generateHTMLContent = () => {
-    if (!invoice) return '<p>No invoice data available.</p>';
-
-    return ReactDOMServer.renderToString(
-      <div className={styles.invoiceContainer}>
-        <div className={styles.header}>
-          <div>
-            <h1 className={styles.title}>Invoice</h1>
-            <p className={styles.invoiceNumber}>Invoice Number: {invoice?.invoiceNumber}</p>
-          </div>
-        </div>
-        <div className={styles.infoSection}>
-          <div className={styles.companyInfo}>
-            <img src={profileData?.profilePicture} alt="Company Logo" className={styles.logo} />
-            <h2 className={styles.companyName}>{profileData?.nameOfBusiness}</h2>
-            <div className={styles.address}>
-              {businessData?.place}<br />
-              {businessData?.businessNature}<br />
-              Phone: {profileData?.businessPhone}<br />
-              Email: {profileData?.emailBusiness}<br />
-            </div>
-          </div>
-          <div className={styles.clientInfoContainer}>
-            <div className={styles.clientInfo}>
-              <h3 className={styles.clientTitle}>Invoice For:</h3>
-              <h4 className={styles.clientName}>{receiver?.companyName || receiver?.addressedTo}</h4>
-              <div className={styles.invoiceDetails}>
-                <div className={styles.detailItem}>
-                  <span className={styles.detailLabel}>Addressed to: {receiver?.addressedTo}</span>
-                </div>
-                <div className={styles.detailItem}>
-                  <span className={styles.detailLabel}>Email: {receiver?.email}</span>
-                </div>
-                <div className={styles.detailItem}>
-                  <span className={styles.detailLabel}>Call: {receiver?.phone}</span>
-                </div>
-                <div className={styles.detailItem}>
-                  <span className={styles.detailLabel}>Date:</span>
-                  <span>
-                    {new Date().toLocaleDateString('en-GB', {
-                      day: 'numeric',
-                      month: 'long',
-                      year: 'numeric',
-                    })}
-                  </span>
-                </div>
-                <div className={styles.detailItem}>
-                  <span className={styles.detailLabel}>Due Date:</span>
-                  <span>30 days from date of issue</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div className={styles.invoiceContent}>
-          <div className={styles.sectionTitle}>
-            <FileText size={24} className={styles.sectionIcon} />
-            <h2 className={styles.sectionHeading}>Invoiced Items</h2>
-          </div>
-          <div className={styles.tableContainer}>
-            <div className={styles.itemsTable}>
-              <div>
-                <div className={styles.changeOrientation}>
-                  <div className={`${styles.tableHeader} ${styles.columnId}`}>#</div>
-                  <div className={`${styles.tableHeader} ${styles.columnItem}`}>Item</div>
-                  <div className={`${styles.tableHeader} ${styles.columnDesc}`}>Desc</div>
-                  <div className={`${styles.tableHeader} ${styles.columnQty}`}>Qty</div>
-                  <div className={`${styles.tableHeader} ${styles.columnPrice}`}>Unit Price</div>
-                  <div className={`${styles.tableHeader} ${styles.columnTotalTwo}`}>Amount</div>
-                </div>
-              </div>
-              <div>
-                {invoice && invoice.fields && invoice.fields.length > 0 ? (
-                  <div className={styles.itemsContainer}>
-                    {invoice.fields.map((item, index) => (
-                      <div key={item._id || `item-${index}`} className={styles.contentsOfReceipts}>
-                        <div className={styles.itemIndex}>{index + 1}</div>
-                        <div className={styles.itemDescription}>{item.field1}</div>
-                        <div className={styles.itemDesc}>{item.field2}</div>
-                        <div className={styles.itemQty}>{item.field3}</div>
-                        <div className={styles.itemUnitPrice}>{item.field4}</div>
-                        <div className={styles.itemAmount}>{item.field3 * item.field4}</div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className={styles.noProducts}>No products found.</p>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className={styles.totalsContainer}>
-            <div className={styles.totalsCard}>
-              <div className={styles.totalsDivider}></div>
-              <div className={styles.totalsRowFinal}>
-                <span>Sub-Total:</span>
-                <span className={styles.totalAmount}>{invoice?.addition}</span>
-              </div>
-              <div className={styles.totalsRowFinal}>
-                <span>VAT(14%)BWP:</span>
-                <span className={styles.totalAmount}>{invoice?.vat}</span>
-              </div>
-              <div className={styles.totalsRowFinal}>
-                <span>Total:</span>
-                <span className={styles.totalAmount}>{invoice?.totalSum}</span>
-              </div>
-            </div>
-          </div>
-          {invoice?.addition && (
-            <div className={styles.additionSection}>
-              <h3 className={styles.notesTitle}>Addition</h3>
-              <div className={styles.notesContent}>
-                <p>{invoice.addition}</p>
-              </div>
-            </div>
-          )}
-          <div className={styles.notesSection}>
-            <div className={styles.banking}>
-              <h3 className={styles.notesTitle}>Banking Details</h3>
-              <p>Account Name: {bank?.accountName}</p>
-              <p>Bank Name: {bank?.bankName}</p>
-              <p>Account Number: {bank?.accountNumber}</p>
-              <p>Branch Name: {bank?.branchName}</p>
-              <p>SWIFT Code: {bank?.swiftCode}</p>
-            </div>
-            <h3 className={styles.notesTitle}>Terms & Notes</h3>
-            <div className={styles.notesContent}>
-              <p>Payment is due within 30 days from the date of invoice.</p>
-              <p>Late payments may incur interest charges.</p>
-              <p>Please remit payment to the banking details provided above.</p>
-            </div>
-          </div>
-        </div>
-        <div className={styles.actionButtons}>
-          <button className={styles.actionButton} onClick={handleSMSModalOpen}>
-            <Send size={16} className={styles.buttonIcon} />
-            Send SMS
-          </button>
-          <button className={styles.actionButton} onClick={handleWhatsAppModalOpen}>
-            <Download size={16} className={styles.buttonIcon} />
-            WhatsApp
-          </button>
-          <button className={styles.actionButton} onClick={handleQRCode}>
-            <Printer size={16} className={styles.buttonIcon} />
-            QR Code
-          </button>
-          <button className={styles.actionButton} onClick={handlePrint}>
-            <Printer size={16} className={styles.buttonIcon} />
-            Download PDF
-          </button>
-        </div>
-        <div className={styles.footer}>
-          <p>Thank you for your business!</p>
-          <p className={styles.footerContact}>For any questions, please contact { sellerName || profileData?.nameOfBusiness}</p>
-        </div>
-      </div>
-    );
-  };
-
   const handleSubmitSMSModal = async (phoneNumber: string) => {
     try {
-      const htmlContent = generateHTMLContent();
-      if (!htmlContent) {
-        throw new Error('No invoice content to send');
-      }
-
-      const requestData = {
-        phoneNumber,
-        fields: invoice?.fields,
-        vat: invoice?.vat,
-        invoiceNumber: invoice?.invoiceNumber,
-        totalSum: invoice?.totalSum,
-        addition: invoice?.addition,
-        htmlContent,
-        companyInfo: {
-          nameOfBusiness: profileData?.nameOfBusiness,
-          place: businessData?.place,
-          businessNature: businessData?.businessNature,
-          businessPhone: profileData?.businessPhone,
-          emailBusiness: profileData?.emailBusiness
-        },
-        clientInfo: {
-          companyName: receiver?.companyName,
-          addressedTo: receiver?.addressedTo,
-          phone: receiver?.phone,
-          email: receiver?.email
-        },
-        bankingInfo: {
-          accountName: bank?.accountName,
-          bankName: bank?.bankName,
-          accountNumber: bank?.accountNumber,
-          branchName: bank?.branchName,
-          swiftCode: bank?.swiftCode
-        }
-      };
+      const requestData = buildRequestData({ phoneNumber });
 
       console.log('Sending SMS with PDF generation...');
 
@@ -500,40 +796,7 @@ const InvoiceTemplate: React.FC = () => {
 
   const handleSubmitWhatsAppModal = async (phoneNumber: string) => {
     try {
-      const htmlContent = generateHTMLContent();
-      if (!htmlContent) {
-        throw new Error('No invoice content to send');
-      }
-
-      const requestData = {
-        phoneNumber,
-        fields: invoice?.fields,
-        vat: invoice?.vat,
-        invoiceNumber: invoice?.invoiceNumber,
-        totalSum: invoice?.totalSum,
-        addition: invoice?.addition,
-        htmlContent,
-        companyInfo: {
-          nameOfBusiness: profileData?.nameOfBusiness,
-          place: businessData?.place,
-          businessNature: businessData?.businessNature,
-          businessPhone: profileData?.businessPhone,
-          emailBusiness: profileData?.emailBusiness
-        },
-        clientInfo: {
-          companyName: receiver?.companyName,
-          addressedTo: receiver?.addressedTo,
-          phone: receiver?.phone,
-          email: receiver?.email
-        },
-        bankingInfo: {
-          accountName: bank?.accountName,
-          bankName: bank?.bankName,
-          accountNumber: bank?.accountNumber,
-          branchName: bank?.branchName,
-          swiftCode: bank?.swiftCode
-        }
-      };
+      const requestData = buildRequestData({ phoneNumber });
 
       const response = await fetch('http://localhost:5004/api/whatsapp-invoice', {
         method: 'POST',
@@ -563,164 +826,50 @@ const InvoiceTemplate: React.FC = () => {
     return <div className={styles.loading}>Loading invoice data...</div>;
   }
 
-  if (error) {
-    return <div className={styles.error}>Error: {error}</div>;
+  if (error || !view) {
+    return <div className={styles.error}>Error: {error || 'No invoice found'}</div>;
   }
+
+  const missingTaxDetails = !view.isInput && (!view.issuer.tin || !view.issuer.vat);
 
   return (
     <div className={styles.container}>
-      <div className={styles.invoiceContainer}>
-        <div className={styles.header}>
-          <div>
-            <h1 className={styles.title}>Invoice</h1>
-            <p className={styles.invoiceNumber}>Invoice Number: {invoice?.invoiceNumber}</p>
-          </div>
+      {missingTaxDetails && (
+        <div className={styles.warning}>
+          Your business TIN and/or VAT number is missing, so this is not yet a valid tax invoice. Add them to your
+          business profile before sending it.
         </div>
-        <div className={styles.infoSection}>
-          <div className={styles.companyInfo}>
-            <img src={profileData?.profilePicture} alt="Company Logo" className={styles.logo} />
-            <h2 className={styles.companyName}>{profileData?.nameOfBusiness}</h2>
-            <div className={styles.address}>
-              {businessData?.place}<br />
-              {businessData?.businessNature}<br />
-              Phone: {profileData?.businessPhone}<br />
-              Email: {profileData?.emailBusiness}<br />
-            </div>
-          </div>
-          <div className={styles.clientInfoContainer}>
-            <div className={styles.clientInfo}>
-              <h3 className={styles.clientTitle}>Invoice For:</h3>
-              <h4 className={styles.clientName}>{receiver?.companyName || receiver?.addressedTo}</h4>
-              <div className={styles.invoiceDetails}>
-                <div className={styles.detailItem}>
-                  <span className={styles.detailLabel}>Addressed to: {receiver?.addressedTo}</span>
-                </div>
-                <div className={styles.detailItem}>
-                  <span className={styles.detailLabel}>Email: {receiver?.email}</span>
-                </div>
-                <div className={styles.detailItem}>
-                  <span className={styles.detailLabel}>Call: {receiver?.phone}</span>
-                </div>
-                <div className={styles.detailItem}>
-                  <span className={styles.detailLabel}>Date:</span>
-                  <span>
-                    {new Date().toLocaleDateString('en-GB', {
-                      day: 'numeric',
-                      month: 'long',
-                      year: 'numeric',
-                    })}
-                  </span>
-                </div>
-                <div className={styles.detailItem}>
-                  <span className={styles.detailLabel}>Due Date:</span>
-                  <span>30 days from date of issue</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div className={styles.invoiceContent}>
-          <div className={styles.sectionTitle}>
-            <FileText size={24} className={styles.sectionIcon} />
-            <h2 className={styles.sectionHeading}>Invoiced Items</h2>
-          </div>
-          <div className={styles.tableContainer}>
-            <div className={styles.itemsTable}>
-              <div>
-                <div className={styles.changeOrientation}>
-                  <div className={`${styles.tableHeader} ${styles.columnId}`}>#</div>
-                  <div className={`${styles.tableHeader} ${styles.columnItem}`}>Item</div>
-                  <div className={`${styles.tableHeader} ${styles.columnDesc}`}>Desc</div>
-                  <div className={`${styles.tableHeader} ${styles.columnQty}`}>Qty</div>
-                  <div className={`${styles.tableHeader} ${styles.columnPrice}`}>Unit Price</div>
-                  <div className={`${styles.tableHeader} ${styles.columnTotalTwo}`}>Amount</div>
-                </div>
-              </div>
-              <div>
-                {invoice && invoice.fields && invoice.fields.length > 0 ? (
-                  <div className={styles.itemsContainer}>
-                    {invoice.fields.map((item, index) => (
-                      <div key={item._id || `item-${index}`} className={styles.contentsOfReceipts}>
-                        <div className={styles.itemIndex}>{index + 1}</div>
-                        <div className={styles.itemDescription}>{item.field1}</div>
-                        <div className={styles.itemDesc}>{item.field2}</div>
-                        <div className={styles.itemQty}>{item.field3}</div>
-                        <div className={styles.itemUnitPrice}>{item.field4}</div>
-                        <div className={styles.itemAmount}>{item.field3 * item.field4}</div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className={styles.noProducts}>No products found.</p>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className={styles.totalsContainer}>
-            <div className={styles.totalsCard}>
-              <div className={styles.totalsDivider}></div>
-              <div className={styles.totalsRowFinal}>
-                <span>Sub-Total:</span>
-                <span className={styles.totalAmount}>{invoice?.addition}</span>
-              </div>
-              <div className={styles.totalsRowFinal}>
-                <span>VAT(14%)BWP:</span>
-                <span className={styles.totalAmount}>{invoice?.vat}</span>
-              </div>
-              <div className={styles.totalsRowFinal}>
-                <span>Total:</span>
-                <span className={styles.totalAmount}>{invoice?.totalSum}</span>
-              </div>
-            </div>
-          </div>
-          {invoice?.addition && (
-            <div className={styles.additionSection}>
-              <h3 className={styles.notesTitle}>Addition</h3>
-              <div className={styles.notesContent}>
-                <p>{invoice.addition}</p>
-              </div>
-            </div>
-          )}
-          <div className={styles.notesSection}>
-            <div className={styles.banking}>
-              <h3 className={styles.notesTitle}>Banking Details</h3>
-              <p>Account Name: {bank?.accountName}</p>
-              <p>Bank Name: {bank?.bankName}</p>
-              <p>Account Number: {bank?.accountNumber}</p>
-              <p>Branch Name: {bank?.branchName}</p>
-              <p>SWIFT Code: {bank?.swiftCode}</p>
-            </div>
-            <h3 className={styles.notesTitle}>Terms & Notes</h3>
-            <div className={styles.notesContent}>
-              <p>Payment is due within 30 days from the date of invoice.</p>
-              <p>Late payments may incur interest charges.</p>
-              <p>Please remit payment to the banking details provided above.</p>
-            </div>
-          </div>
-        </div>
-        <div className={styles.actionButtons}>
-          <button className={styles.actionButton} onClick={handleSMSModalOpen}>
-            <Send size={16} className={styles.buttonIcon} />
-            Send SMS
-          </button>
-          <button className={styles.actionButton} onClick={handleWhatsAppModalOpen}>
-            <Download size={16} className={styles.buttonIcon} />
-            WhatsApp
-          </button>
-          <button className={styles.actionButton} onClick={handleQRCode}>
-            <Printer size={16} className={styles.buttonIcon} />
-            QR Code
-          </button>
-          <button className={styles.actionButton} onClick={handlePrint}>
-            <Printer size={16} className={styles.buttonIcon} />
-            Download PDF
-          </button>
-        </div>
-        <div className={styles.footer}>
-          <p>Thank you for your business!</p>
-          <p className={styles.footerContact}>For any questions, please contact { sellerName || profileData?.nameOfBusiness}</p>
-        </div>
+      )}
+
+      <InvoiceDocument view={view} bank={bank} sellerName={sellerName} />
+
+      <div className={styles.actionButtons}>
+        {!view.isInput && (
+          <>
+            <button className={styles.actionButton} onClick={handleSMSModalOpen}>
+              <Send size={16} className={styles.buttonIcon} />
+              Send SMS
+            </button>
+            <button className={styles.actionButton} onClick={handleWhatsAppModalOpen}>
+              <MessageCircle size={16} className={styles.buttonIcon} />
+              WhatsApp
+            </button>
+            <button className={styles.actionButton} onClick={handleQRCode}>
+              <QrCode size={16} className={styles.buttonIcon} />
+              QR Code
+            </button>
+          </>
+        )}
+        <button className={styles.actionButton} onClick={handlePrint}>
+          <Printer size={16} className={styles.buttonIcon} />
+          Print / Save PDF
+        </button>
+        <button className={styles.actionButton} onClick={handleExportExcel}>
+          <FileSpreadsheet size={16} className={styles.buttonIcon} />
+          Excel
+        </button>
       </div>
+
       <InvoiceSMSModal isOpen={isSMSModalOpen} onClose={SMSModalclose} onSubmit={handleSubmitSMSModal} />
       <InvoiceWhatsAppModal isOpen={isWhatsAppModalOpen} onClose={WhatsAppModalclose} onSubmit={handleSubmitWhatsAppModal} />
       {/* QR Code Modal */}

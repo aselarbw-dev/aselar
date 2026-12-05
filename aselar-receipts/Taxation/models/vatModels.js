@@ -157,7 +157,7 @@ const vatLineSchema = new Schema(
     direction: { type: String, enum: ["output", "input"], required: true },
     source: { type: String, enum: ["ocr", "import", "manual", "aselar"], required: true },
     sourceRef: { type: Schema.Types.ObjectId }, // import batch id, or later an Aselar receipt id
-
+    sourceVersion: { type: String }, // for source "aselar": the invoice's updatedAt, to detect later edits
     docType: { type: String, enum: ["invoice", "credit_note"], default: "invoice" },
     invoiceNumber: { type: String, trim: true },
     invoiceDate: { type: Date }, // may fall outside the period (late claim): flagged, not forced
@@ -201,7 +201,10 @@ const vatLineSchema = new Schema(
 vatLineSchema.index({ business: 1, period: 1, direction: 1 });
 // Duplicate lookup (the verification service warns; no unique constraint on purpose).
 vatLineSchema.index({ business: 1, direction: 1, counterpartyTin: 1, invoiceNumber: 1 });
-
+vatLineSchema.index(
+  { business: 1, sourceRef: 1, vatClass: 1 },
+  { unique: true, partialFilterExpression: { source: "aselar" } }
+);
 // ---------------------------------------------------------------------------
 // VatImportBatch: an Excel/CSV import (preview first, then commit).
 // ---------------------------------------------------------------------------

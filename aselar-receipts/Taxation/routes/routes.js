@@ -12,6 +12,7 @@ const {
   getPeriod,
   changePeriodStatus,
   getReconciliation,
+  syncFromInvoices,
 } = require("../controllers/periodController");
 const {
   createLine,
@@ -43,6 +44,7 @@ router.get("/periods", protect, listPeriods);
 router.get("/periods/:id", protect, getPeriod);
 router.post("/periods/:id/transition", protect, changePeriodStatus);
 router.get("/periods/:id/reconciliation", protect, getReconciliation);
+router.post("/periods/:id/sync-invoices", protect, syncFromInvoices);
 
 // Lines (sales and purchases) inside a period.
 router.get("/periods/:id/lines", protect, listLines);

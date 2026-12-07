@@ -39,6 +39,7 @@ const vatProfileSchema = new Schema(
     vatNumber: { type: String, trim: true }, // business VAT/TIN as registered with the tax authority
     category: { type: String, enum: ["A", "B", "C"], default: "A" }, // A/B = every 2 months, C = monthly
     ratePercent: { type: Number, default: 14 },
+    dataSource: { type: String, enum: ["invoices", "import"], default: "invoices" },
     pricesInclusive: { type: Boolean, default: false }, // are prices entered VAT-inclusive?
     deadlineDays: { type: Number, default: 28 }, // days after period end (confirmed: 28)
     b2cMode: { type: String, enum: ["daily", "itemised"], default: "daily" }, // to be confirmed

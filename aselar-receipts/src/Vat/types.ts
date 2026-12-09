@@ -12,6 +12,7 @@ export type ReviewStatus = "pending" | "confirmed" | "rejected";
 export type Severity = "blocker" | "warning";
 export type VatCategory = "A" | "B" | "C";
 export type VatDataSource = "invoices" | "import"; // where a business's VAT lines come from
+
 // ---------------------------------------------------------------------------
 // settings
 // ---------------------------------------------------------------------------
@@ -30,8 +31,8 @@ export interface VatProfile {
   lateClaimPolicy: "warn" | "block";
   openingCreditThebe: number;
   firstPeriodStart?: string;
+  dataSource?: VatDataSource; // missing on older profiles; treated as "invoices"
   active: boolean;
-    dataSource?: VatDataSource; // missing on older profiles; treated as "invoices"
 }
 
 // The fields a person may change (the server ignores anything else).
@@ -49,7 +50,7 @@ export type VatProfileInput = Partial<
     | "lateClaimPolicy"
     | "openingCreditThebe"
     | "firstPeriodStart"
-        | "dataSource"
+    | "dataSource"
   >
 >;
 
@@ -212,6 +213,7 @@ export interface VerifyResult {
   truncated: boolean;
   readiness: Readiness;
 }
+
 // ---------------------------------------------------------------------------
 // sync from invoices
 // ---------------------------------------------------------------------------
@@ -224,7 +226,7 @@ export interface SyncSkipped {
   errors?: { field: string; message: string }[];
 }
 
-// In whole PULA (not thebe), unlike the rest of the figures in this file.
+// In whole PULA (not thebe), unlike most other figures in this file.
 export interface SyncCrossCheckSide {
   ok: boolean;
   invoiceNet: number;
@@ -242,10 +244,11 @@ export interface SyncResult {
   unchanged: number;
   rejectedKept: number;
   alreadyCreatedByAnotherSync: number;
-  skipped: SyncSkipped[];
+  skipped: SyncSkipped[]; // invoices that could not become lines, with the reason
   crossCheck: { ok: boolean; output: SyncCrossCheckSide; input: SyncCrossCheckSide };
   verification: VerifyResult | null; // null when nothing changed
 }
+
 // ---------------------------------------------------------------------------
 // reconciliation
 // ---------------------------------------------------------------------------

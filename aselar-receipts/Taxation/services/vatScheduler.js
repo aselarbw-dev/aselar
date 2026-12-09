@@ -3,6 +3,11 @@
 //   1. creates any missing periods up to the current one,
 //   2. syncs each open or in-review period from the Invoice service,
 //   3. refreshes the period's cached reconciliation totals.
+// Step 2 is skipped (not treated as an error) in two cases, because syncing invoices into the
+// same periods would count everything twice:
+//   - the business's profile says dataSource "import", or
+//   - the period already holds lines imported from a file.
+// Steps 1 and 3 still run. A missing dataSource (older profiles) counts as "invoices".
 // It never changes a period's status: moving a period to in_review, ready or filed stays a
 // decision for a person. Exported and filed periods are never touched.
 //
@@ -19,7 +24,7 @@ const cron = require("node-cron");
 
 const { VatProfile, VatPeriod } = require("../models/vatModels");
 const { syncPeriods } = require("./periodService");
-const { syncPeriodFromInvoices } = require("./invoiceSyncService");
+const { syncPeriodFromInvoices, PERIOD_HAS_IMPORTS } = require("./invoiceSyncService");
 const { reconcilePeriod } = require("./reconcileService");
 
 const TIMEZONE = "Africa/Gaborone";
@@ -29,7 +34,14 @@ let running = false;
 
 // One business. Errors are caught here so one failing business never stops the others.
 async function runForBusiness(profile) {
-  const result = { business: String(profile.business), periodsCreated: 0, periods: [], error: null };
+  const usesImport = profile.dataSource === "import";
+  const result = {
+    business: String(profile.business),
+    dataSource: usesImport ? "import" : "invoices",
+    periodsCreated: 0,
+    periods: [],
+    error: null,
+  };
 
   try {
     const { created } = await syncPeriods(profile);
@@ -45,13 +57,26 @@ async function runForBusiness(profile) {
     for (const period of periods) {
       const entry = { periodId: String(period._id), status: period.status, error: null };
       try {
-        const sync = await syncPeriodFromInvoices({ business: profile.business, periodId: period._id });
-        entry.created = sync.created;
-        entry.updated = sync.updated;
-        entry.removed = sync.removed;
-        entry.skipped = sync.skipped.length;
-        entry.crossCheckOk = sync.crossCheck.ok;
-        entry.blockers = sync.verification ? sync.verification.blockers : null;
+        if (usesImport) {
+          entry.syncSkipped = "data source is import";
+        } else {
+          try {
+            const sync = await syncPeriodFromInvoices({ business: profile.business, periodId: period._id });
+            entry.created = sync.created;
+            entry.updated = sync.updated;
+            entry.removed = sync.removed;
+            entry.skipped = sync.skipped.length;
+            entry.crossCheckOk = sync.crossCheck.ok;
+            entry.blockers = sync.verification ? sync.verification.blockers : null;
+          } catch (err) {
+            // A period holding imported lines is skipped on purpose, not a failure.
+            if (err.details && err.details.reason === PERIOD_HAS_IMPORTS) {
+              entry.syncSkipped = "period has imported lines";
+            } else {
+              throw err;
+            }
+          }
+        }
 
         // Refreshes the totals stored on the period (the period screen reads these).
         await reconcilePeriod({ business: profile.business, periodId: period._id });
@@ -84,16 +109,20 @@ async function runAll() {
 
     const failed = results.filter((r) => r.error || r.periods.some((p) => p.error)).length;
     const mismatched = results.filter((r) => r.periods.some((p) => p.crossCheckOk === false)).length;
+    const importBusinesses = results.filter((r) => r.dataSource === "import").length;
+    const periodsSkipped = results.reduce((n, r) => n + r.periods.filter((p) => p.syncSkipped).length, 0);
     const summary = {
       startedAt,
       finishedAt: new Date(),
       businesses: results.length,
+      importBusinesses,
+      periodsSkipped,
       failed,
       crossCheckMismatches: mismatched,
       results,
     };
     console.log(
-      `VAT job finished: ${summary.businesses} businesses, ${failed} with errors, ${mismatched} with cross-check mismatches`
+      `VAT job finished: ${summary.businesses} businesses (${importBusinesses} on import), ${periodsSkipped} periods skipped, ${failed} with errors, ${mismatched} with cross-check mismatches`
     );
     return summary;
   } finally {

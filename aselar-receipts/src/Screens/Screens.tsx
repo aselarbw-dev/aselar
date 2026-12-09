@@ -10,6 +10,7 @@ const ReceiptPolicyStep = lazy(() => import("../Policy/ReceiptPolicyStep"));
 const NotFound = lazy(() => import("../Componets/NotFound"));
 const OrderForm = lazy(() => import("../Orders/OrderForm"));
 const AselarAI = lazy(() => import("../AselarGPT/AselarAI"));
+const VatRoutes = lazy(() => import("../Vat/VatRoutes"));
 const Banking = lazy(() => import("../Banking/Banking"));
 const Survey = lazy(() => import("../Componets/Survey"));
 const SignUp = lazy(() => import("../Auth/SignUp"));
@@ -127,6 +128,7 @@ const Screens = () => {
           <Route path="/inside-dashboard" element={<DashboardStats />} />
           <Route path="/quick-receipt" element={<Receipt />} />
           <Route path="/user-profiles" element={<Profile />} />
+          <Route path="/vat/*" element={<VatRoutes />} />
           <Route path="/generative-scanner" element={<POSContainer />} />
           <Route path="/invoice" element={<Invoice />} />
           <Route path="/debt-note" element={<Delivery />} />

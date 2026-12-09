@@ -24,6 +24,7 @@ import type {
   PeriodSummary,
   Reconciliation,
   ReviewAction,
+  SyncResult,
   VatProfile,
   VatProfileInput,
   VerifyResult,
@@ -138,6 +139,14 @@ export const getReconciliation = (periodId: string): Promise<Reconciliation> =>
 /** Re-checks every line in the period and returns the blockers and warnings found. */
 export const verifyPeriod = (periodId: string): Promise<VerifyResult> =>
   request<VerifyResult>(`/periods/${periodId}/verify`, { method: "POST" });
+
+/**
+ * Makes the period's lines match the invoices and purchases in the Invoice service. Only works
+ * while the period is open or in review, and not for a business or period that uses an imported
+ * file (the server explains why in the error message).
+ */
+export const syncFromInvoices = (periodId: string): Promise<SyncResult> =>
+  request<SyncResult>(`/periods/${periodId}/sync-invoices`, { method: "POST" });
 
 // ---------------------------------------------------------------------------
 // lines

@@ -1,7 +1,8 @@
 // src/Vat/VatPeriodsPage.tsx
 // The front door of the VAT module: the next deadline, and every tax period with its status.
+// A business with no VAT settings yet is sent straight to the settings screen.
 
-import { Link } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import s from "./Vat.module.css";
 import type { Period } from "./types";
 import { getProfile, listPeriods } from "./vatApi";
@@ -23,19 +24,8 @@ export default function VatPeriodsPage() {
 
   const { profile, periods } = data.data;
 
-  if (!profile) {
-    return (
-      <div className={s.card}>
-        <h1>VAT returns</h1>
-        <p>
-          Set up your VAT details first: your VAT number, how often you file, and the date your first return period starts. Aselar then prepares each period for you.
-        </p>
-        <Link to={paths.settings} className={`${s.button} ${s.buttonPrimary}`} style={{ textDecoration: "none", display: "inline-block" }}>
-          Set up VAT
-        </Link>
-      </div>
-    );
-  }
+  // First visit: nothing can be prepared until the settings exist, so go and set them up.
+  if (!profile) return <Navigate to={paths.settings} replace />;
 
   // The earliest deadline among the periods not yet filed.
   const next = periods

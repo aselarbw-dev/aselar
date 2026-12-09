@@ -5,7 +5,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import s from "./Vat.module.css";
-import type { VatCategory, VatProfile, VatProfileInput } from "./types";
+import type { VatCategory, VatDataSource, VatProfile, VatProfileInput } from "./types";
 import { VatApiError, getProfile, saveProfile } from "./vatApi";
 import { parsePulaToThebe, periodStartDay, thebeToInput } from "./format";
 import { ErrorBox, Loading, Notice, messageOf, useLoad, useVatPaths } from "./Ui";
@@ -13,6 +13,7 @@ import { ErrorBox, Loading, Notice, messageOf, useLoad, useVatPaths } from "./Ui
 interface FormState {
   vatNumber: string;
   category: VatCategory;
+  dataSource: VatDataSource;
   ratePercent: string;
   pricesInclusive: boolean;
   deadlineDays: string;
@@ -25,6 +26,7 @@ function initial(profile: VatProfile | null): FormState {
   return {
     vatNumber: profile?.vatNumber ?? "",
     category: profile?.category ?? "A",
+    dataSource: profile?.dataSource ?? "invoices",
     ratePercent: String(profile?.ratePercent ?? 14),
     pricesInclusive: profile?.pricesInclusive ?? false,
     deadlineDays: String(profile?.deadlineDays ?? 28),
@@ -62,6 +64,9 @@ function SettingsForm({ profile, backTo }: { profile: VatProfile | null; backTo:
   const [saved, setSaved] = useState(false);
 
   const locked = profile !== null; // category, first period and opening credit are fixed once periods exist
+  const savedSource: VatDataSource = profile?.dataSource ?? "invoices";
+  const sourceChanged = profile !== null && form.dataSource !== savedSource;
+
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((previous) => ({ ...previous, [key]: value }));
     setSaved(false);
@@ -78,6 +83,7 @@ function SettingsForm({ profile, backTo }: { profile: VatProfile | null; backTo:
 
     const input: VatProfileInput = {
       vatNumber: form.vatNumber.trim(),
+      dataSource: form.dataSource,
       ratePercent: rate,
       pricesInclusive: form.pricesInclusive,
       deadlineDays: days,
@@ -136,9 +142,13 @@ function SettingsForm({ profile, backTo }: { profile: VatProfile | null; backTo:
             <select id="st-category" value={form.category} disabled={locked} onChange={(e) => set("category", e.target.value as VatCategory)}>
               <option value="A">Every 2 months: periods end Jan, Mar, May, Jul, Sep, Nov (Category A)</option>
               <option value="B">Every 2 months: periods end Feb, Apr, Jun, Aug, Oct, Dec (Category B)</option>
-              <option value="C">Every month (Category C)</option>
+              <option value="C">Every month: for turnover above P12,000,000 (Category C)</option>
             </select>
-            <div className={s.hint}>{locked ? "Locked once periods exist." : "BURS tells you which category you are in."}</div>
+            <div className={s.hint}>
+              {locked
+                ? "Locked once periods exist. If BURS has moved you to a different category, contact Aselar."
+                : "BURS tells you which category you are in. Choose carefully: you cannot change it after saving."}
+            </div>
           </div>
 
           <div className={s.field}>
@@ -151,6 +161,24 @@ function SettingsForm({ profile, backTo }: { profile: VatProfile | null; backTo:
             <label htmlFor="st-credit">Credit brought forward (P)</label>
             <input id="st-credit" type="text" inputMode="decimal" value={form.openingCredit} disabled={locked} onChange={(e) => set("openingCredit", e.target.value)} />
             <div className={s.hint}>{locked ? "Locked once periods exist." : "Any VAT credit from before your first period. Leave blank for none."}</div>
+          </div>
+
+          <div className={`${s.field} ${s.fieldWide}`}>
+            <label htmlFor="st-source">Where do your VAT lines come from?</label>
+            <select id="st-source" value={form.dataSource} onChange={(e) => set("dataSource", e.target.value as VatDataSource)}>
+              <option value="invoices">My Aselar invoices and purchases (recommended)</option>
+              <option value="import">An imported file (Excel or CSV)</option>
+            </select>
+            <div className={s.hint}>
+              With invoices, each period fills itself from your Aselar sales and purchases, every night and whenever you press "Sync from invoices". With an imported file, nothing is
+              taken from invoices. A period that already has imported lines is never synced from invoices, whatever you choose here.
+            </div>
+            {sourceChanged && (
+              <div className={s.hint} style={{ color: "var(--vat-warn)" }}>
+                Changing this does not remove lines already in your periods. It only decides where new lines come from. A period that ends up with lines from both sources would
+                count the same sales twice, so reject the old lines first if you are switching a period over.
+              </div>
+            )}
           </div>
 
           <div className={s.field}>

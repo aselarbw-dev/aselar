@@ -8,6 +8,12 @@
 //
 // Rules
 // - Only periods that are open or in review are touched. Exported and filed periods are frozen.
+// - A business whose profile says dataSource "import" is refused: its lines come from an
+//   imported file, and mixing the two sources would count sales and purchases twice.
+//   A missing dataSource (older profiles) counts as "invoices".
+// - A period that already holds imported lines (not rejected) is refused for the same reason,
+//   whatever the business setting says. Rejecting those lines is how a person deliberately
+//   switches that period over to invoices. Manual lines do not block: they are adjustments.
 // - A line you REJECTED is never touched or recreated.
 // - New lines are marked "confirmed" automatically unless verification finds a blocker (they
 //   come from your own system). Warnings stay visible. Updated lines keep their review status.
@@ -21,6 +27,10 @@ const { buildLine } = require("./lineBuilder");
 const { flagsForNewLines, verifyPeriod } = require("./verificationService");
 const { unresolvedBlockers } = require("./verificationRules");
 const { periodToFeedRange, fetchInvoiceFeed } = require("./invoiceFeedClient");
+
+// Put in the error's details so callers (the nightly job) can tell "skipped on purpose"
+// from a real failure.
+const PERIOD_HAS_IMPORTS = "PERIOD_HAS_IMPORTS";
 
 const CLASS_FIELDS = [
   ["standard", "standardRatedAmount"],
@@ -180,6 +190,31 @@ async function syncPeriodFromInvoices({ business, periodId, userId }) {
 
   const profile = await VatProfile.findOne({ business });
   if (!profile) throw new ServiceError("Set up your VAT profile first", 409);
+
+  // A business that works from an imported file must not also get invoice lines.
+  if (profile.dataSource === "import") {
+    throw new ServiceError(
+      'This business uses an imported file as its VAT source, so it cannot be synced from invoices. Change the data source to "invoices" in the VAT settings first.',
+      409
+    );
+  }
+
+  // A period that already holds imported lines must not also get invoice lines: the same sales
+  // and purchases would be counted twice. Rejected imports do not count, so rejecting them is
+  // the deliberate way to switch a period over to invoices.
+  const importedLines = await VatLine.countDocuments({
+    business,
+    period: period._id,
+    source: "import",
+    reviewStatus: { $ne: "rejected" },
+  });
+  if (importedLines > 0) {
+    throw new ServiceError(
+      `This period already has ${importedLines} line${importedLines === 1 ? "" : "s"} imported from a file, so it cannot also be synced from invoices (the same sales and purchases would be counted twice). To use invoices for this period, reject the imported lines first.`,
+      409,
+      { reason: PERIOD_HAS_IMPORTS, importedLines }
+    );
+  }
 
   // 1. Fetch. If this fails nothing has been changed.
   const range = periodToFeedRange(period);
@@ -358,4 +393,4 @@ async function syncPeriodFromInvoices({ business, periodId, userId }) {
   };
 }
 
-module.exports = { syncPeriodFromInvoices, itemToLines };
+module.exports = { syncPeriodFromInvoices, itemToLines, PERIOD_HAS_IMPORTS };

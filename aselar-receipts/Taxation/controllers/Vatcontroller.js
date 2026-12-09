@@ -1,4 +1,4 @@
-// Taxation/controllers/vatController.js
+// Taxation/controllers/Vatcontroller.js
 // Request handlers for the VAT service. Business logic will move into a service layer
 // as it grows (periods, lines, reconciliation); for now these only talk to the models.
 //
@@ -21,7 +21,10 @@ const PROFILE_FIELDS = [
   "lateClaimPolicy",
   "openingCreditThebe",
   "firstPeriodStart",
+  "dataSource",
 ];
+
+const DATA_SOURCES = ["invoices", "import"];
 
 const pick = (obj, keys) =>
   keys.reduce((acc, k) => {
@@ -50,6 +53,9 @@ const checkProfile = (u) => {
     if (!Number.isInteger(u.openingCreditThebe) || u.openingCreditThebe < 0) {
       return "openingCreditThebe must be a whole number of thebe, 0 or more";
     }
+  }
+  if (u.dataSource !== undefined && !DATA_SOURCES.includes(u.dataSource)) {
+    return 'dataSource must be "invoices" or "import"';
   }
   return null;
 };

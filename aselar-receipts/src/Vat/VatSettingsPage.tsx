@@ -1,6 +1,7 @@
 // src/Vat/VatSettingsPage.tsx
 // The business's VAT settings. Some settings decide how periods are created, so once periods
 // exist they are locked here (changing them would overlap the periods already made).
+// A business with no settings yet lands here first and sees a short welcome.
 
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -63,7 +64,8 @@ function SettingsForm({ profile, backTo }: { profile: VatProfile | null; backTo:
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const locked = profile !== null; // category, first period and opening credit are fixed once periods exist
+  const firstTime = profile === null;
+  const locked = !firstTime; // category, first period and opening credit are fixed once periods exist
   const savedSource: VatDataSource = profile?.dataSource ?? "invoices";
   const sourceChanged = profile !== null && form.dataSource !== savedSource;
 
@@ -102,7 +104,7 @@ function SettingsForm({ profile, backTo }: { profile: VatProfile | null; backTo:
     setSaving(true);
     try {
       await saveProfile(input);
-      if (!profile) navigate(backTo); // first time: on to the periods
+      if (firstTime) navigate(backTo); // first time: on to the periods
       else {
         setSaved(true);
         setSaving(false);
@@ -116,12 +118,25 @@ function SettingsForm({ profile, backTo }: { profile: VatProfile | null; backTo:
   return (
     <div className={s.stack}>
       <div>
-        <Link to={backTo} className={s.back}>
-          ← All periods
-        </Link>
-        <h1 style={{ marginTop: 6 }}>VAT settings</h1>
-        <div className={s.muted}>These settings decide how your periods and figures are worked out.</div>
+        {!firstTime && (
+          <Link to={backTo} className={s.back}>
+            ← All periods
+          </Link>
+        )}
+        <h1 style={{ marginTop: firstTime ? 0 : 6 }}>{firstTime ? "Welcome to VAT returns" : "VAT settings"}</h1>
+        <div className={s.muted}>
+          {firstTime
+            ? "Aselar prepares your VAT return from your invoices and purchases. Before it can start, it needs to know how you file."
+            : "These settings decide how your periods and figures are worked out."}
+        </div>
       </div>
+
+      {firstTime && (
+        <Notice kind="info">
+          Tell us your VAT number, how often you file (BURS tells you your category) and the day your first period starts. Your filing category and first period cannot be changed
+          after you save, so check them against your BURS registration first. Everything else can be changed later.
+        </Notice>
+      )}
 
       {error && (
         <Notice kind="error" onClose={() => setError(null)}>
@@ -209,11 +224,13 @@ function SettingsForm({ profile, backTo }: { profile: VatProfile | null; backTo:
         </div>
 
         <div className={s.buttonRow}>
-          <Link to={backTo} className={s.button} style={{ textDecoration: "none" }}>
-            Cancel
-          </Link>
+          {!firstTime && (
+            <Link to={backTo} className={s.button} style={{ textDecoration: "none" }}>
+              Cancel
+            </Link>
+          )}
           <button type="submit" className={`${s.button} ${s.buttonPrimary}`} disabled={saving}>
-            {saving ? "Saving…" : profile ? "Save settings" : "Save and start"}
+            {saving ? "Saving…" : firstTime ? "Save and start" : "Save settings"}
           </button>
         </div>
       </form>

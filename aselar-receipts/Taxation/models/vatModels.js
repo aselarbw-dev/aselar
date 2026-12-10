@@ -38,6 +38,18 @@ const vatProfileSchema = new Schema(
     countryCode: { type: String, default: "BW", uppercase: true, trim: true },
     vatNumber: { type: String, trim: true }, // business VAT/TIN as registered with the tax authority
     category: { type: String, enum: ["A", "B", "C"], default: "A" }, // A/B = every 2 months, C = monthly
+        // Later changes of filing category, each effective from a period boundary. `category` above is
+    // the category the first period was created with; the one in effect at any date is found by
+    // applying these in order (see categoryAt in periodService.js).
+    categoryChanges: [
+      {
+        _id: false,
+        category: { type: String, enum: ["A", "B", "C"], required: true },
+        effectiveFrom: { type: Date, required: true }, // local midnight on the first day of the new period
+        requestedAt: { type: Date, default: Date.now },
+        requestedBy: { type: Schema.Types.ObjectId, ref: "User" },
+      },
+    ],
     ratePercent: { type: Number, default: 14 },
     dataSource: { type: String, enum: ["invoices", "import"], default: "invoices" },
     pricesInclusive: { type: Boolean, default: false }, // are prices entered VAT-inclusive?

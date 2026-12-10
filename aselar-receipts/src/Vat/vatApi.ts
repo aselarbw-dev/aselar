@@ -11,6 +11,8 @@
 //   setVatTokenProvider(() => localStorage.getItem("token"));
 
 import type {
+  CategoryChange,
+  CategoryState,
   ExportCreated,
   ExportSummary,
   ImportOptions,
@@ -25,6 +27,7 @@ import type {
   Reconciliation,
   ReviewAction,
   SyncResult,
+  VatCategory,
   VatProfile,
   VatProfileInput,
   VerifyResult,
@@ -116,6 +119,27 @@ export const getProfile = async (): Promise<VatProfile | null> => (await request
 
 export const saveProfile = async (input: VatProfileInput): Promise<VatProfile> =>
   (await request<{ profile: VatProfile }>("/profile", jsonBody("PUT", input))).profile;
+
+// ---------------------------------------------------------------------------
+// filing category changes
+// ---------------------------------------------------------------------------
+
+/**
+ * The category in effect today, any change already scheduled, and the categories and start dates the
+ * business could move to. `options` is empty while a change is already scheduled.
+ */
+export const getCategoryState = (): Promise<CategoryState> => request<CategoryState>("/profile/category");
+
+/**
+ * Schedules a change of filing category from the first day of a period (YYYY-MM-DD). Existing periods
+ * are never rebuilt. The server explains in the error message why a date is not allowed.
+ */
+export const scheduleCategoryChange = async (category: VatCategory, effectiveFrom: string): Promise<CategoryChange> =>
+  (await request<{ change: CategoryChange }>("/profile/category-change", jsonBody("POST", { category, effectiveFrom }))).change;
+
+/** Cancels the scheduled change. Only possible before its start date. */
+export const cancelCategoryChange = async (): Promise<CategoryChange> =>
+  (await request<{ cancelled: CategoryChange }>("/profile/category-change", { method: "DELETE" })).cancelled;
 
 // ---------------------------------------------------------------------------
 // periods

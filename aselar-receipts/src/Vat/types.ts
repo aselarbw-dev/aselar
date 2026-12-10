@@ -32,6 +32,8 @@ export interface VatProfile {
   openingCreditThebe: number;
   firstPeriodStart?: string;
   dataSource?: VatDataSource; // missing on older profiles; treated as "invoices"
+    categoryChanges?: { category: VatCategory; effectiveFrom: string; requestedAt?: string }[]; // later changes of filing category
+  currentCategory?: VatCategory; // the category in effect today (differs from `category` once a change has started)
   active: boolean;
 }
 
@@ -53,7 +55,26 @@ export type VatProfileInput = Partial<
     | "dataSource"
   >
 >;
+// ---------------------------------------------------------------------------
+// filing category changes
+// ---------------------------------------------------------------------------
 
+export interface CategoryOption {
+  category: VatCategory;
+  dates: string[]; // YYYY-MM-DD: the days a change to this category can start on
+}
+
+export interface CategoryState {
+  initial: VatCategory; // the category the first period was created with
+  current: VatCategory; // the category in effect today
+  pending: { category: VatCategory; effectiveFrom: string } | null; // scheduled, not started yet
+  options: CategoryOption[]; // empty while a change is already scheduled
+}
+
+export interface CategoryChange {
+  category: VatCategory;
+  effectiveFrom: string; // YYYY-MM-DD
+}
 // ---------------------------------------------------------------------------
 // periods
 // ---------------------------------------------------------------------------

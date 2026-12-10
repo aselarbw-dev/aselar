@@ -6,7 +6,14 @@ const express = require("express");
 // Keep the exact casing of "Shared" (Render runs Linux, which is case-sensitive).
 const { protect } = require("../../Shared/protect");
 
-const { ping, getProfile, updateProfile } = require("../controllers/Vatcontroller");
+const {
+  ping,
+  getProfile,
+  updateProfile,
+  getCategoryState,
+  scheduleCategoryChange,
+  cancelCategoryChange,
+} = require("../controllers/Vatcontroller");
 const {
   listPeriods,
   getPeriod,
@@ -38,6 +45,11 @@ router.get("/ping", protect, ping);
 // VAT settings for the logged-in business.
 router.get("/profile", protect, getProfile);
 router.put("/profile", protect, updateProfile);
+
+// Filing category: what is in effect, what could be changed to, and scheduling or cancelling a change.
+router.get("/profile/category", protect, getCategoryState);
+router.post("/profile/category-change", protect, scheduleCategoryChange);
+router.delete("/profile/category-change", protect, cancelCategoryChange);
 
 // Tax periods.
 router.get("/periods", protect, listPeriods);

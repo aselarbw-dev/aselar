@@ -4,10 +4,16 @@
 
 import { Link, Navigate } from "react-router-dom";
 import s from "./Vat.module.css";
-import type { Period } from "./types";
-import { getProfile, listPeriods } from "./vatApi";
+import type { CategoryState, Period, VatCategory } from "./types";
+import { getCategoryState, getProfile, listPeriods } from "./vatApi";
 import { STATUS_LABEL, dueDay, dueText, dueTone, periodLabel, periodRange, pula } from "./format";
 import { Badge, ErrorBox, Loading, useLoad, useVatPaths } from "./Ui";
+
+/** "2027-02-01" as "1 February 2027". Noon avoids any time zone moving the day. */
+const longDate = (ymd: string): string =>
+  new Date(`${ymd}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+const howOften = (category: VatCategory): string => (category === "C" ? "every month" : "every 2 months");
 
 export default function VatPeriodsPage() {
   const paths = useVatPaths();
@@ -15,17 +21,24 @@ export default function VatPeriodsPage() {
   // Periods can only be listed once the VAT settings exist, so ask for those first.
   const data = useLoad(async () => {
     const profile = await getProfile();
-    if (!profile) return { profile: null, periods: [] as Period[] };
-    return { profile, periods: await listPeriods() };
+    if (!profile) return { profile: null, periods: [] as Period[], category: null as CategoryState | null };
+    const periods = await listPeriods();
+    // The scheduled-change banner is a nicety: if it cannot be loaded, the page still works.
+    const category = await getCategoryState().catch(() => null);
+    return { profile, periods, category };
   }, []);
 
   if (data.error && !data.data) return <ErrorBox message={data.error} onRetry={data.reload} />;
   if (!data.data) return <Loading />;
 
-  const { profile, periods } = data.data;
+  const { profile, periods, category } = data.data;
 
   // First visit: nothing can be prepared until the settings exist, so go and set them up.
   if (!profile) return <Navigate to={paths.settings} replace />;
+
+  // The category in effect today (it differs from the first period's once a change has started).
+  const currentCategory = category?.current ?? profile.currentCategory ?? profile.category;
+  const pending = category?.pending ?? null;
 
   // The earliest deadline among the periods not yet filed.
   const next = periods
@@ -39,13 +52,22 @@ export default function VatPeriodsPage() {
         <div>
           <h1>VAT returns</h1>
           <div className={s.muted}>
-            VAT number {profile.vatNumber || "not set"} · Category {profile.category} · {profile.ratePercent}% VAT
+            VAT number {profile.vatNumber || "not set"} · Category {currentCategory} ({howOften(currentCategory)}) · {profile.ratePercent}% VAT
           </div>
         </div>
         <Link to={paths.settings} className={s.button} style={{ textDecoration: "none" }}>
           Settings
         </Link>
       </div>
+
+      {pending && (
+        <div className={`${s.banner} ${s.bannerOk}`} role="status">
+          From {longDate(pending.effectiveFrom)} you will file {howOften(pending.category)} (Category {pending.category}). Your existing periods stay as they are.{" "}
+          <Link to={paths.settings} style={{ color: "inherit" }}>
+            Details
+          </Link>
+        </div>
+      )}
 
       {next && (
         <div className={`${s.banner} ${bannerClass}`} role="status">

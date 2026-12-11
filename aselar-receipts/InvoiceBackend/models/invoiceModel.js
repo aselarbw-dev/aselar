@@ -42,7 +42,9 @@ const invoiceSchema = mongoose.Schema({
     purchaseType: { type: String, enum: ['local', 'imported'], default: 'local' },
     reverseCharge: { type: Boolean, default: false },
     reverseChargeVat: { type: Number, default: 0 }, // self-assessed VAT (BWP)
-
+    // NEW: imported purchases only
+    supplierCountry: { type: String, required: false, trim: true }, // where the supplier is based
+    customsVat: { type: Number, default: null }, // VAT actually paid at customs (BWP), imported goods only; null = not entered
     // NEW: numeric BWP breakdown for returns / Excel
     standardRatedAmount: { type: Number, default: 0 },
     zeroRatedAmount: { type: Number, default: 0 },

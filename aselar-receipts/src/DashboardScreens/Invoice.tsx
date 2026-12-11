@@ -56,9 +56,19 @@ const Invoice:React.FC = () => {
   const [rateLoading,setRateLoading]=useState(false)
   const [purchaseType,setPurchaseType]=useState<'local'|'imported'>('local')
   const [reverseCharge,setReverseCharge]=useState(false)
+  // Imported purchases: where the supplier is based, and the VAT actually paid at customs.
+  // customsVat is text so that empty ("not entered": keep the 14% estimate) differs from 0.
+  const [supplierCountry,setSupplierCountry]=useState('')
+  const [customsVat,setCustomsVat]=useState('')
 
   const isInput = direction === 'input'
   const isReverse = isInput && purchaseType === 'imported' && reverseCharge
+  const isImported = isInput && purchaseType === 'imported'
+  // Customs VAT only exists for imported goods (not reverse-charge services)
+  const customsApplies = isImported && !reverseCharge
+  const customsText = customsVat.trim()
+  const customsValid = customsText !== '' && Number.isFinite(Number(customsText)) && Number(customsText) >= 0
+  const customsEntered = customsApplies && customsValid
   const partyLabel = isInput ? 'Supplier' : 'Customer'
 
   // add inputs
@@ -104,6 +114,8 @@ const Invoice:React.FC = () => {
       if (m.currency) setCurrency(m.currency)
       if (m.purchaseType) setPurchaseType(m.purchaseType)
       if (typeof m.reverseCharge === 'boolean') setReverseCharge(m.reverseCharge)
+      if (typeof m.supplierCountry === 'string') setSupplierCountry(m.supplierCountry)
+      if (typeof m.customsVat === 'string') setCustomsVat(m.customsVat)
     }
   },[])
 
@@ -112,7 +124,8 @@ const Invoice:React.FC = () => {
     localStorage.setItem('fields', JSON.stringify(fields));
     localStorage.setItem('invoiceMeta', JSON.stringify({
       direction, invoiceDate, counterpartyName, counterpartyTin,
-      supplierInvoiceNumber, currency, purchaseType, reverseCharge
+      supplierInvoiceNumber, currency, purchaseType, reverseCharge,
+      supplierCountry, customsVat
     }));
     setIsSaved(true); // Mark as saved
   };
@@ -191,7 +204,8 @@ const Invoice:React.FC = () => {
       }
     })
     const subtotal = round2(standard + zero + exempt)
-    const vat = isReverse ? 0 : round2(vatSum)
+    // Imported goods: the VAT actually paid at customs replaces the 14% estimate
+    const vat = isReverse ? 0 : customsEntered ? round2(Number(customsText)) : round2(vatSum)
     return {
       standard: round2(standard),
       zero: round2(zero),
@@ -202,7 +216,7 @@ const Invoice:React.FC = () => {
       reverseVat: isReverse ? round2(vatSum) : 0,
       total: round2(subtotal + vat),
     }
-  }, [fields, currency, exchangeRate, isReverse])
+  }, [fields, currency, exchangeRate, isReverse, customsEntered, customsText])
 
   const lineVatPreview = (s: invoiceFields['services']) => {
     if (s.taxCategory !== 'standard') return '0.00'
@@ -223,6 +237,14 @@ const Invoice:React.FC = () => {
       toast.error("Enter a valid exchange rate.")
       return
     }
+    if(customsApplies && customsText !== '' && !customsValid){
+      toast.error("VAT paid at customs must be an amount such as 1750.00, or left empty.")
+      return
+    }
+    if(customsEntered && Number(customsText) > 0 && totals.standard <= 0){
+      toast.error("VAT paid at customs needs at least one standard-rated entry.")
+      return
+    }
     try {
       const payload = {
           direction,
@@ -235,6 +257,8 @@ const Invoice:React.FC = () => {
           rateSource,
           purchaseType: isInput ? purchaseType : 'local',
           reverseCharge: isReverse,
+          supplierCountry: isImported ? supplierCountry.trim() : '',
+          customsVat: customsEntered ? Number(customsText) : undefined,
           fields: fields.map((input) => input.services),
       };
 
@@ -263,6 +287,8 @@ const Invoice:React.FC = () => {
       setCounterpartyTin('')
       setSupplierInvoiceNumber('')
       setReverseCharge(false)
+      setSupplierCountry('')
+      setCustomsVat('')
       localStorage.removeItem('fields');
       localStorage.removeItem('invoiceMeta');
       localStorage.removeItem('addition');
@@ -368,11 +394,37 @@ const Invoice:React.FC = () => {
                   </label>
                 )}
 
-                {isInput && purchaseType === 'imported' && (
+                {isImported && (
                   <label className={`${styles.metaField} ${styles.checkRow}`}>
                     <input type="checkbox" checked={reverseCharge}
                       onChange={(e) => setReverseCharge(e.target.checked)} />
                     <span>Reverse charge applies (self-account for VAT)</span>
+                  </label>
+                )}
+
+                {isImported && (
+                  <label className={styles.metaField}>
+                    <span>Supplier country</span>
+                    <input type="text" value={supplierCountry}
+                      maxLength={80}
+                      onChange={(e) => setSupplierCountry(e.target.value)}
+                      placeholder="e.g. South Africa" />
+                  </label>
+                )}
+
+                {customsApplies && (
+                  <label className={styles.metaField}>
+                    <span>VAT paid at customs (BWP)</span>
+                    <input type="text" inputMode="decimal" value={customsVat}
+                      onChange={(e) => setCustomsVat(e.target.value.replace(/[^0-9.]/g, ''))}
+                      placeholder="From the customs paperwork" />
+                    <small className={styles.rateNote}>
+                      {customsText === ''
+                        ? 'Leave empty to use the 14% estimate'
+                        : customsValid
+                        ? 'Used instead of the 14% estimate'
+                        : 'Enter an amount such as 1750.00'}
+                    </small>
                   </label>
                 )}
               </div>
@@ -450,7 +502,7 @@ const Invoice:React.FC = () => {
                                       <h4>{totals.subtotal.toFixed(2)}</h4>
                                     </div>
                                     <div className={styles.vat}>
-                                      <h4>VAT(14%) BWP:</h4>
+                                      <h4>{customsEntered ? 'VAT paid at customs BWP:' : 'VAT(14%) BWP:'}</h4>
                                       <h4>{totals.vat.toFixed(2)}</h4>
                                     </div>
                                     {isReverse && (

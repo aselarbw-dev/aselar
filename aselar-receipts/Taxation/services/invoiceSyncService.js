@@ -113,6 +113,7 @@ function itemToLines(item, profile) {
       counterpartyTin: item.counterpartyTin,
       description: `Aselar ${item.invoiceNumber}`,
       claimable: true,
+            country: item.supplierCountry || undefined, // imported purchases: where the supplier is based
     };
     // The VAT the invoice calculated. VAT only arises on the standard-rated part. With reverse
     // charge the VAT is self-assessed, and the builder stores it in the same field.

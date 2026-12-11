@@ -65,6 +65,10 @@ const toFeedItem = (inv) => {
     purchaseType: inv.purchaseType || 'local',
     reverseCharge: !!inv.reverseCharge,
     reverseChargeVat: round2(inv.reverseChargeVat || 0),
+    // NEW: imported purchases. The supplier's country, and the VAT actually paid at customs
+    // (null = not entered, in which case `vat` is the 14% estimate; when entered, `vat` equals it).
+    supplierCountry: inv.supplierCountry || '',
+    customsVat: inv.customsVat === null || inv.customsVat === undefined ? null : round2(inv.customsVat),
     standardRatedAmount: standard,
     zeroRatedAmount: zero,
     exemptAmount: exempt,

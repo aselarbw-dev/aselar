@@ -160,6 +160,8 @@ const invoice = asyncHandler(async (req, res) => {
     rateSource,
     purchaseType: rawPurchaseType,
     reverseCharge,
+    supplierCountry,
+    customsVat,
   } = req.body;
 
   try {
@@ -181,6 +183,12 @@ const invoice = asyncHandler(async (req, res) => {
 
     if (direction === 'input' && (!cpName || !cpTin)) {
       return res.status(400).json({ message: 'Supplier name and supplier TIN are required for input invoices' });
+    }
+
+    // NEW: the supplier's country is kept for imported purchases only
+    const cpCountry = direction === 'input' && purchaseType === 'imported' ? (supplierCountry || '').toString().trim() : '';
+    if (cpCountry.length > 80) {
+      return res.status(400).json({ message: 'Supplier country is too long (maximum 80 characters)' });
     }
 
     const invoiceDate = date ? new Date(date) : new Date();
@@ -226,6 +234,28 @@ const invoice = asyncHandler(async (req, res) => {
     // ── Totals (BWP) ──
     const t = calculateInvoiceTotals(lines, rate, isReverseCharge);
 
+    // ── NEW: VAT actually paid at customs (imported goods without reverse charge only) ──
+    // It replaces the 14% estimate in the stored VAT and total. Left empty = not entered (null);
+    // 0 = customs charged no VAT. Ignored for anything that is not imported goods.
+    let customs = null;
+    const customsApplies = direction === 'input' && purchaseType === 'imported' && !isReverseCharge;
+    const customsEntered = customsVat !== undefined && customsVat !== null && String(customsVat).trim() !== '';
+    if (customsApplies && customsEntered) {
+      const n = Number(customsVat);
+      if (!Number.isFinite(n) || n < 0) {
+        return res.status(400).json({ message: 'Customs VAT must be zero or a positive amount' });
+      }
+      if (n > 0 && t.standardRatedAmount <= 0) {
+        return res.status(400).json({ message: 'Customs VAT can only be entered when at least one entry is standard-rated' });
+      }
+      if (n > t.subtotal) {
+        return res.status(400).json({ message: 'Customs VAT cannot be more than the value of the goods' });
+      }
+      customs = round2(n);
+      t.vat = customs;
+      t.total = round2(t.subtotal + customs);
+    }
+
     const newInvoice = await Invoice.create({
       fields: t.lines,
       direction,
@@ -240,6 +270,8 @@ const invoice = asyncHandler(async (req, res) => {
       purchaseType,
       reverseCharge: isReverseCharge,
       reverseChargeVat: t.reverseChargeVat,
+      supplierCountry: cpCountry || undefined,
+      customsVat: customs,
       standardRatedAmount: t.standardRatedAmount,
       zeroRatedAmount: t.zeroRatedAmount,
       exemptAmount: t.exemptAmount,

@@ -5,7 +5,7 @@
 const { ServiceError } = require("./periodService");
 
 const HALF_DAY_MS = 12 * 60 * 60 * 1000;
-const TIMEOUT_MS = 20 * 1000;
+const TIMEOUT_MS = 60 * 1000;
 
 const ymd = (d) => d.toISOString().slice(0, 10);
 

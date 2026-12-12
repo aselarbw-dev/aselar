@@ -14,6 +14,9 @@ import beep from "../assets/beep-329314.mp3"
 // Bind modal to app element for accessibility
 Modal.setAppElement('#root');
 
+// Address of the invoice service (set VITE_INVOICE_SERVICE_URL in production; defaults to localhost)
+const INVOICE_URL = String(import.meta.env.VITE_INVOICE_SERVICE_URL || 'http://localhost:5004/').replace(/\/+$/, '');
+
 type TaxCategory = 'standard' | 'zero' | 'exempt';
 
 interface InvoiceItem {
@@ -50,6 +53,8 @@ interface InvoiceData {
   purchaseType?: 'local' | 'imported';
   reverseCharge?: boolean;
   reverseChargeVat?: number;
+  supplierCountry?: string;
+  customsVat?: number | null;
   businessName?: string;
   businessTin?: string;
   businessVatNumber?: string;
@@ -172,6 +177,8 @@ interface InvoiceView {
   subtotal: number;
   vat: number;
   reverseVat: number;
+  supplierCountry: string;
+  customsVat: number | null; // VAT paid at customs (imported goods); null = not entered, so VAT is the 14% estimate
   total: number;
   issuer: {
     name: string;
@@ -248,6 +255,8 @@ const buildView = (
     subtotal,
     vat,
     reverseVat: inv.reverseChargeVat || 0,
+    supplierCountry: inv.supplierCountry || '',
+    customsVat: typeof inv.customsVat === 'number' ? inv.customsVat : null,
     total,
     issuer: {
       name: inv.businessName || profile?.nameOfBusiness || '',
@@ -326,6 +335,7 @@ const InvoiceDocument: React.FC<DocProps> = ({ view, bank, sellerName }) => {
         ['Supplier Invoice No.', view.supplierInvoiceNumber],
         ['Reference', view.number],
         ['Purchase Type', view.purchaseType === 'imported' ? 'Imported' : 'Local'],
+        ['Supplier Country', view.supplierCountry],
       ]
     : [
         ['Date', formatDate(view.date)],
@@ -434,7 +444,7 @@ const InvoiceDocument: React.FC<DocProps> = ({ view, bank, sellerName }) => {
               <tr><th>Exempt</th><td>{bwp(view.exempt)}</td></tr>
             )}
             <tr><th>Sub-Total</th><td>{bwp(view.subtotal)}</td></tr>
-            <tr><th>VAT (14%)</th><td>{bwp(view.vat)}</td></tr>
+            <tr><th>{view.customsVat !== null ? 'VAT paid at customs' : 'VAT (14%)'}</th><td>{bwp(view.vat)}</td></tr>
             {view.isReverse && (
               <tr><th>Reverse-charge VAT</th><td>{bwp(view.reverseVat)}</td></tr>
             )}
@@ -510,16 +520,16 @@ const InvoiceTemplate: React.FC = () => {
         // works with or without a trailing slash in VITE_AUTH_SERVICE_URL
         const AUTH = String(import.meta.env.VITE_AUTH_SERVICE_URL || '').replace(/\/+$/, '');
 
-        const invoiceUrl = `http://localhost:5004/api/recent-invoice${invoiceId ? `?id=${encodeURIComponent(invoiceId)}` : ''}`;
-        const profileUrl = `${AUTH}/api/profile`;
+        const invoiceUrl = `${INVOICE_URL}api/recent-invoice${invoiceId ? `?id=${encodeURIComponent(invoiceId)}` : ''}`;
+        const profileUrl = `${AUTH}api/profile`;
 
         // invoice + profile are required; business, receiver and banking are optional
         const [invoiceResponse, profileResponse, businessJson, receiverJson, bankingJson] = await Promise.all([
           fetch(invoiceUrl, { credentials: "include", headers: { 'Authorization': `Bearer ${token}` } }),
           fetch(profileUrl, { headers: { 'Content-Type': 'application/json' }, credentials: "include" }),
-          optionalJson(fetch(`${AUTH}/api/get-business`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
-          optionalJson(fetch('http://localhost:5004/api/get-receiver', { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
-          optionalJson(fetch(`${AUTH}/api/user-banking`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
+          optionalJson(fetch(`${AUTH}api/get-business`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
+          optionalJson(fetch(`${INVOICE_URL}api/get-receiver`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
+          optionalJson(fetch(`${AUTH}api/user-banking`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
         ]);
 
         if (!invoiceResponse.ok) {
@@ -672,7 +682,7 @@ const InvoiceTemplate: React.FC = () => {
     try {
       const requestData = buildRequestData();
 
-      const response = await fetch('http://localhost:5004/api/generate-invoice-qr', {
+      const response = await fetch(`${INVOICE_URL}api/generate-invoice-qr`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -769,7 +779,7 @@ const InvoiceTemplate: React.FC = () => {
 
       console.log('Sending SMS with PDF generation...');
 
-      const response = await fetch('http://localhost:5004/api/sms-invoice', {
+      const response = await fetch(`${INVOICE_URL}api/sms-invoice`, {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -798,7 +808,7 @@ const InvoiceTemplate: React.FC = () => {
     try {
       const requestData = buildRequestData({ phoneNumber });
 
-      const response = await fetch('http://localhost:5004/api/whatsapp-invoice', {
+      const response = await fetch(`${INVOICE_URL}api/whatsapp-invoice`, {
         method: 'POST',
         credentials: 'include',
         headers: {

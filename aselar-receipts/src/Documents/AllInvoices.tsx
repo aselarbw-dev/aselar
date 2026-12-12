@@ -64,7 +64,7 @@ const toNum = (v: unknown): number => {
   const n = parseFloat(String(v ?? '').replace(/[^0-9.-]+/g, ''));
   return Number.isFinite(n) ? n : 0;
 };
-
+const INVOICE_URL = String(import.meta.env.VITE_INVOICE_SERVICE_URL || 'http://localhost:5004/').replace(/\/+$/, '');
 const money = (n: number) =>
   n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -171,7 +171,7 @@ const AllInvoices: React.FC = () => {
   const fetchInvoices = async () => {
     try {
       setLoading(true);
-      const response = await axios.get('http://localhost:5004/api/get-invoices', {
+      const response = await axios.get(`${INVOICE_URL}api/get-invoices`, {
         withCredentials: true,
       });
       const list = response.data?.invoices || response.data;
@@ -312,7 +312,7 @@ const AllInvoices: React.FC = () => {
     setDeletingId(invoiceId);
 
     try {
-      await axios.delete(`http://localhost:5004/api/invoices/${invoiceId}`, {
+      await axios.delete(`${INVOICE_URL}api/invoices/${invoiceId}`, {
         withCredentials: true,
       });
       toast.success('Deleted successfully!');

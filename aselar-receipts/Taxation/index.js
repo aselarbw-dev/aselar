@@ -36,7 +36,14 @@ const allowedOrigins = (process.env.CORS_ORIGINS || "http://localhost:5173")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
-
+app.use(cors({
+  origin: ['https://aselarbw.com',
+    'http://localhost:5173',
+           process.env.FRONTEND_URL,
+           'https://aselar.vercel.app'
+         ],
+  credentials: true
+}));
 app.use(
   cors({
     origin(origin, cb) {

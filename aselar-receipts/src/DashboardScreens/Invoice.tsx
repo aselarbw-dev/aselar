@@ -24,7 +24,7 @@ interface invoiceFields{
   }
 }
 
-const API_BASE = 'http://localhost:5004/api'
+const API_BASE = String(import.meta.env.VITE_INVOICE_SERVICE_URL || 'http://localhost:5004/').replace(/\/+$/, '');
 const VAT_RATE = 0.14
 const CURRENCIES = ['BWP','USD','ZAR','EUR','GBP','CNY']
 
@@ -165,7 +165,7 @@ const Invoice:React.FC = () => {
     const loadRate = async () => {
       setRateLoading(true)
       try {
-        const res = await fetch(`${API_BASE}/invoice/rate/${currency}`, { credentials: 'include' })
+        const res = await fetch(`${API_BASE}api/invoice/rate/${currency}`, { credentials: 'include' })
         const data = await res.json()
         if (!res.ok) throw new Error(data.message || 'Rate lookup failed')
         if (!cancelled) {

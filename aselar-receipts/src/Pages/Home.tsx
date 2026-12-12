@@ -10,7 +10,7 @@ import Numbers from "../Componets/Numbers"
 //import Pricing from "../Pricing/Pricing"
 import CustomerEngagement from "../Componets/CustomerEngangement"
 import Overlay from "../Componets/Overlay"
-
+import FeedbackButton from '../Componets/FeedbackButton'
 import Footer from "../Componets/Footer"
 const Home = () => {
   return (
@@ -29,7 +29,7 @@ const Home = () => {
    
     
 
-  
+  <FeedbackButton/>
 
      <Footer/>
 

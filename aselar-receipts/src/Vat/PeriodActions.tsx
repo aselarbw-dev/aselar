@@ -1,6 +1,6 @@
 // src/Vat/PeriodActions.tsx
 // The buttons for a period. Which ones appear depends on where the period is in its life:
-//   open / in review  add lines, import, check, mark ready
+//   open / in review  add lines, import, sync from invoices, check, mark ready
 //   ready             back to review, export
 //   exported          download, mark as filed, reopen
 //   filed             download, reopen
@@ -19,6 +19,10 @@ interface Props {
   busy: boolean;
   onAdd: (direction: Direction) => void;
   onImport: () => void;
+  /** Makes the period's lines match the invoices. The button only shows when this is given. */
+  onSync?: () => void;
+  /** False for a business that uses an imported file instead of invoices: the button is hidden. */
+  syncEnabled?: boolean;
   onVerify: () => void;
   onMarkReady: () => void;
   onBackToReview: () => void;
@@ -44,6 +48,8 @@ export default function PeriodActions(props: Props) {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [reason, setReason] = useState("");
 
+  const showSync = Boolean(props.onSync) && props.syncEnabled !== false;
+
   const finish = (action: () => void) => {
     setDialog(null);
     action();
@@ -63,6 +69,17 @@ export default function PeriodActions(props: Props) {
             <button type="button" className={s.button} disabled={busy} onClick={props.onImport}>
               Import from a file
             </button>
+            {showSync && (
+              <button
+                type="button"
+                className={s.button}
+                disabled={busy}
+                onClick={props.onSync}
+                title="Brings in the sales and purchases from your invoices that fall in this period"
+              >
+                Sync from invoices
+              </button>
+            )}
             <button type="button" className={s.button} disabled={busy} onClick={props.onVerify}>
               Check all lines
             </button>

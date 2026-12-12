@@ -13,10 +13,13 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  origin: ['https://aselarbw.com',
+    'http://localhost:5173',
+           process.env.FRONTEND_URL,
+           'https://aselar.vercel.app'
+         ],
   credentials: true
 }));
-
 // Routes
 const invoiceRoute = require("./routes/invoice.js");
 const receiverRoute = require("./routes/receivers.js");

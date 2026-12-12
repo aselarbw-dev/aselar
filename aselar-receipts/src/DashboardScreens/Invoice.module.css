@@ -535,3 +535,127 @@
     max-width: 100%;
   }
 }
+/* ════════════════════════════════════
+   TAX INVOICE ADDITIONS
+════════════════════════════════════ */
+
+/* ── Output / Input toggle ── */
+.toggleBar {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  margin: 0 8px 16px;
+  background: #e2e8f0;
+  border-radius: 12px;
+}
+
+.toggleBtn {
+  flex: 1;
+  height: 40px;
+  border: none;
+  cursor: pointer;
+  border-radius: 9px;
+  font-weight: 600;
+  font-size: 14px;
+  background: transparent;
+  color: #475569;
+  transition: all 0.2s ease;
+}
+
+.toggleActive {
+  background: linear-gradient(135deg, #2563eb, #3b82f6);
+  color: white;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+}
+
+/* ── Header fields ── */
+.metaGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 0 8px 12px;
+}
+
+.metaField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.metaField > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.metaField input[type='text'],
+.metaField input[type='date'],
+.metaField select {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 8px;
+  border: 2px solid rgba(226, 232, 240, 0.6);
+  border-radius: 8px;
+  font-size: 14px;
+  background: rgba(248, 250, 252, 0.8);
+  box-sizing: border-box;
+  font-family: inherit;
+}
+
+.metaField input:focus,
+.metaField select:focus {
+  outline: none;
+  border-color: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
+  background: white;
+}
+
+.checkRow {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.rateNote {
+  font-size: 11px;
+  color: #64748b;
+}
+
+/* ── Per-line tax category (wraps onto its own row inside .flexInvoice) ── */
+.lineMeta {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.lineMeta select {
+  padding: 8px;
+  border: 2px solid rgba(226, 232, 240, 0.6);
+  border-radius: 8px;
+  font-size: 13px;
+  background: rgba(248, 250, 252, 0.8);
+  font-family: inherit;
+}
+
+.lineVat {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .metaGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .toggleBtn {
+    font-size: 13px;
+    height: 38px;
+  }
+}

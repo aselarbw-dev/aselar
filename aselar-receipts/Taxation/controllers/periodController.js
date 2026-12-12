@@ -5,6 +5,7 @@
 const { VatProfile, VatPeriod } = require("../models/vatModels");
 const service = require("../services/periodService");
 const reconcile = require("../services/reconcileService");
+const invoiceSync = require("../services/invoiceSyncService");
 
 // Turn a ServiceError into a clean JSON response; anything else goes to the error handler.
 const fail = (err, res, next) => {
@@ -80,4 +81,19 @@ const getReconciliation = async (req, res, next) => {
   }
 };
 
-module.exports = { listPeriods, getPeriod, changePeriodStatus, getReconciliation };
+// POST /api/vat/periods/:id/sync-invoices: makes the period's lines match the invoices and
+// purchases in the Invoice service. Only works while the period is open or in review.
+const syncFromInvoices = async (req, res, next) => {
+  try {
+    const result = await invoiceSync.syncPeriodFromInvoices({
+      business: req.user._id,
+      periodId: req.params.id,
+      userId: req.user._id,
+    });
+    res.json(result);
+  } catch (err) {
+    fail(err, res, next);
+  }
+};
+
+module.exports = { listPeriods, getPeriod, changePeriodStatus, getReconciliation, syncFromInvoices };

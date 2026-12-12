@@ -18,13 +18,13 @@
   --vat-bad-bg: #fde8e6;
   --vat-info-bg: #e7f0fa;
   --vat-radius: 8px;
-
+  --vat-top-offset: 96px; /* height of the app's top bar + a little room; tune to your layout */
   color: var(--vat-text);
   font-size: 14px;
   line-height: 1.45;
   max-width: 1200px;
   margin: 0 auto;
-  padding: 16px;
+   padding: var(--vat-top-offset) 16px 80px;
 }
 
 .root h1 {

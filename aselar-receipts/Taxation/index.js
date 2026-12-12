@@ -19,6 +19,7 @@ const { connectDB } = require("../Shared/config");
 require("./models/vatModels");
 
 const vatRoutes = require("./routes/routes");
+const { startScheduler, runHandler } = require("./services/vatScheduler");
 
 if (!process.env.JWT_SECRET) {
   console.error("JWT_SECRET is not set. Refusing to start.");
@@ -35,7 +36,14 @@ const allowedOrigins = (process.env.CORS_ORIGINS || "http://localhost:5173")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
-
+app.use(cors({
+  origin: ['https://aselarbw.com',
+    'http://localhost:5173',
+           process.env.FRONTEND_URL,
+           'https://aselar.vercel.app'
+         ],
+  credentials: true
+}));
 app.use(
   cors({
     origin(origin, cb) {
@@ -58,6 +66,9 @@ app.get("/health", (req, res) => res.json({ status: "ok", service: "vat" }));
 
 // Auth (the shared protect middleware) is applied per route inside routes/routes.js.
 app.use("/api/vat", vatRoutes);
+
+// Manual trigger for the nightly VAT job. Protected by the x-internal-key header (not by login).
+app.post("/internal/run-vat-sync", runHandler);
 
 // 404
 app.use((req, res) => res.status(404).json({ message: "Not found" }));
@@ -96,7 +107,10 @@ let server;
 (async () => {
   try {
     await connectDB();
-    server = app.listen(PORT, () => console.log(`VAT service listening on port ${PORT}`));
+    server = app.listen(PORT, () => {
+      console.log(`VAT service listening on port ${PORT}`);
+      startScheduler();
+    });
   } catch (err) {
     console.error("VAT service failed to start:", err.message);
     process.exit(1);

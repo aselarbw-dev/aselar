@@ -22,6 +22,8 @@ const userSchema = mongoose.Schema({
         type: String,
         required: true
     },
+     businessTin: { type: String, required: false, trim: true },
+vatRegistrationNumber: { type: String, required: false, trim: true },
     password: {
         type: String,
         required: true,

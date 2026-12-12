@@ -16,6 +16,13 @@ const keyOf = (l) =>
 
 const hasNumber = (l) => typeof l.invoiceNumber === "string" && l.invoiceNumber.trim() !== "";
 
+// Which DOCUMENT a line belongs to. Lines made from the same source document (for example the
+// standard, zero-rated and exempt parts of one invoice from the invoice service) share a
+// sourceRef and are NOT duplicates of each other. Any other line is its own document.
+// `fallback` identifies a line that has no _id yet (a new line being checked before it is saved).
+const docIdOf = (l, fallback = "new") =>
+  l.sourceRef ? `s:${String(l.sourceRef)}` : `l:${String(l._id || fallback)}`;
+
 // One database query finds every non-rejected line (in ANY period of this business) that
 // shares an invoice number with the given lines. Grouped by key for quick lookups.
 async function loadDuplicateIndex(business, lines) {
@@ -28,22 +35,26 @@ async function loadDuplicateIndex(business, lines) {
     reviewStatus: { $ne: "rejected" },
     invoiceNumber: { $in: numbers },
   })
-    .select("_id direction docType invoiceNumber counterpartyTin")
+    .select("_id direction docType invoiceNumber counterpartyTin sourceRef")
     .lean();
 
   for (const c of candidates) {
     const key = keyOf(c);
-    if (!index.has(key)) index.set(key, []);
-    index.get(key).push(String(c._id));
+    if (!index.has(key)) index.set(key, new Set());
+    index.get(key).add(docIdOf(c));
   }
   return index;
 }
 
-// How many OTHER lines are the same invoice as this one.
-const duplicatesOf = (index, line) => {
+// How many OTHER documents are the same invoice as this line's document.
+const duplicatesOf = (index, line, fallback) => {
   if (!hasNumber(line)) return 0;
-  const ids = index.get(keyOf(line)) || [];
-  return ids.filter((id) => id !== String(line._id)).length;
+  const self = docIdOf(line, fallback);
+  let others = 0;
+  for (const doc of index.get(keyOf(line)) || []) {
+    if (doc !== self) others += 1;
+  }
+  return others;
 };
 
 // Flags for a line that has not been saved yet. (Nothing to exclude: it isn't in the database.)
@@ -55,20 +66,24 @@ async function flagsForNewLine({ business, line, profile, period }) {
   );
 }
 
-// Flags for SEVERAL new lines at once (an import). One database query finds the duplicates that
-// already exist; duplicates inside the batch itself are counted too, so both copies of an
-// invoice that appears twice in the file are flagged. Returns one flag list per line, in order.
+// Flags for SEVERAL new lines at once (an import or a sync). One database query finds the
+// duplicates that already exist; duplicates inside the batch itself are counted too, so both
+// copies of an invoice that appears twice in the file are flagged. Lines from the same source
+// document do not count against each other. Returns one flag list per line, in order.
 async function flagsForNewLines({ business, lines, profile, period }) {
   const index = await loadDuplicateIndex(business, lines);
 
-  const inBatch = new Map();
-  for (const line of lines) {
-    if (hasNumber(line)) inBatch.set(keyOf(line), (inBatch.get(keyOf(line)) || 0) + 1);
-  }
+  const inBatch = new Map(); // key -> set of document ids in this batch
+  lines.forEach((line, i) => {
+    if (!hasNumber(line)) return;
+    const key = keyOf(line);
+    if (!inBatch.has(key)) inBatch.set(key, new Set());
+    inBatch.get(key).add(docIdOf(line, `batch${i}`));
+  });
 
-  return lines.map((line) => {
-    const others = hasNumber(line) ? (inBatch.get(keyOf(line)) || 1) - 1 : 0;
-    const duplicateCount = duplicatesOf(index, line) + others;
+  return lines.map((line, i) => {
+    const others = hasNumber(line) ? Math.max(0, inBatch.get(keyOf(line)).size - 1) : 0;
+    const duplicateCount = duplicatesOf(index, line, `batch${i}`) + others;
     return checkLine({ ...line, reviewStatus: "pending" }, { profile, period, duplicateCount });
   });
 }

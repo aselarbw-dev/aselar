@@ -11,6 +11,8 @@
 //   setVatTokenProvider(() => localStorage.getItem("token"));
 
 import type {
+  CategoryChange,
+  CategoryState,
   ExportCreated,
   ExportSummary,
   ImportOptions,
@@ -24,13 +26,15 @@ import type {
   PeriodSummary,
   Reconciliation,
   ReviewAction,
+  SyncResult,
+  VatCategory,
   VatProfile,
   VatProfileInput,
   VerifyResult,
 } from "./types";
 
-const BASE_URL = (import.meta.env.VITE_VAT_API_URL as string | undefined)?.replace(/\/$/, "") ?? "http://localhost:5015";
-const API = `${BASE_URL}/api/vat`;
+const BASE_URL = (import.meta.env.VITE_VAT_API_URL as string | undefined)?.replace(/\/$/, "") ?? "http://localhost:5015/";
+const API = `${BASE_URL}api/vat`;
 
 let tokenProvider: (() => string | null | undefined) | null = null;
 
@@ -117,6 +121,27 @@ export const saveProfile = async (input: VatProfileInput): Promise<VatProfile> =
   (await request<{ profile: VatProfile }>("/profile", jsonBody("PUT", input))).profile;
 
 // ---------------------------------------------------------------------------
+// filing category changes
+// ---------------------------------------------------------------------------
+
+/**
+ * The category in effect today, any change already scheduled, and the categories and start dates the
+ * business could move to. `options` is empty while a change is already scheduled.
+ */
+export const getCategoryState = (): Promise<CategoryState> => request<CategoryState>("/profile/category");
+
+/**
+ * Schedules a change of filing category from the first day of a period (YYYY-MM-DD). Existing periods
+ * are never rebuilt. The server explains in the error message why a date is not allowed.
+ */
+export const scheduleCategoryChange = async (category: VatCategory, effectiveFrom: string): Promise<CategoryChange> =>
+  (await request<{ change: CategoryChange }>("/profile/category-change", jsonBody("POST", { category, effectiveFrom }))).change;
+
+/** Cancels the scheduled change. Only possible before its start date. */
+export const cancelCategoryChange = async (): Promise<CategoryChange> =>
+  (await request<{ cancelled: CategoryChange }>("/profile/category-change", { method: "DELETE" })).cancelled;
+
+// ---------------------------------------------------------------------------
 // periods
 // ---------------------------------------------------------------------------
 
@@ -138,6 +163,14 @@ export const getReconciliation = (periodId: string): Promise<Reconciliation> =>
 /** Re-checks every line in the period and returns the blockers and warnings found. */
 export const verifyPeriod = (periodId: string): Promise<VerifyResult> =>
   request<VerifyResult>(`/periods/${periodId}/verify`, { method: "POST" });
+
+/**
+ * Makes the period's lines match the invoices and purchases in the Invoice service. Only works
+ * while the period is open or in review, and not for a business or period that uses an imported
+ * file (the server explains why in the error message).
+ */
+export const syncFromInvoices = (periodId: string): Promise<SyncResult> =>
+  request<SyncResult>(`/periods/${periodId}/sync-invoices`, { method: "POST" });
 
 // ---------------------------------------------------------------------------
 // lines

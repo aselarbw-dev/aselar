@@ -108,7 +108,7 @@ const requireAuth = (req, res, next) => {
 };
 const registerBusiness = asyncHandler(async(req, res) => {
     // extract parameters from the request body
-    const {nameOfBusiness, password, emailBusiness, businessPhone, place, city} = req.body
+    const {nameOfBusiness, password, emailBusiness,businessTin, businessPhone, place, city,vatRegistrationNumber} = req.body
     const file = req.file;
 
     if (!file) {
@@ -138,7 +138,7 @@ const registerBusiness = asyncHandler(async(req, res) => {
     }
 
     // validate all parameters
-    if (!nameOfBusiness || !password || !emailBusiness || !businessPhone) {
+    if (!nameOfBusiness || !password || !emailBusiness || !businessPhone || !place || !city || !businessTin || !vatRegistrationNumber) {
         res.status(400)
         throw new Error("Please enter all fields to register your business")
     }
@@ -177,6 +177,8 @@ if (password.length < 8 || !hasSpecialChar) {
             password,
             emailBusiness,
             businessPhone,
+            businessTin,
+            vatRegistrationNumber,
             place,   // NEW
             city,    // NEW
             profilePicture: result.secure_url,
@@ -214,6 +216,8 @@ if (password.length < 8 || !hasSpecialChar) {
                     emailBusiness: user.emailBusiness,
                     profilePicture: user.profilePicture,
                     businessPhone: user.businessPhone,
+                    businessTin: user.businessTin,
+                    vatRegistrationNumber: user.vatRegistrationNumber,
                     place: user.place,   // NEW
                     city: user.city,     // NEW
                 },
@@ -302,6 +306,8 @@ const getUserProfile = asyncHandler(async (req, res) => {
       nameOfBusiness: user.nameOfBusiness,
       emailBusiness: user.emailBusiness,
       businessPhone: user.businessPhone,
+      businessTin: user.businessTin,
+      vatRegistrationNumber: user.vatRegistrationNumber,
       profilePicture: user.profilePicture, // Include profile picture
     });
   } else {
@@ -706,6 +712,8 @@ const updateUserProfile = asyncHandler(async (req, res) => {
       _id: user._id,
       nameOfBusiness: user.nameOfBusiness,
       emailBusiness: user.emailBusiness,
+      businessTin: user.businessTin,
+      vatRegistrationNumber: user.vatRegistrationNumber,
       businessPhone: user.businessPhone,
       profilePicture: user.profilePicture,
     },

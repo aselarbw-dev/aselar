@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import s from "./Vat.module.css";
-import type { Direction, Flag, Line, ReviewStatus } from "./types";
+import type { Direction, Flag, Line, ReviewStatus, SyncResult } from "./types";
 import {
   VatApiError,
   changePeriodStatus,
@@ -20,6 +20,7 @@ import {
   resolveFlag,
   reviewLine,
   saveBlob,
+  syncFromInvoices,
   verifyPeriod,
 } from "./vatApi";
 import { STATUS_LABEL, canEditLines, dueDay, dueText, dueTone, flagTitle, periodLabel, periodRange, pulaWhole } from "./format";
@@ -42,6 +43,154 @@ function describe(error: unknown): string {
     }
   }
   return text;
+}
+
+// ---------------------------------------------------------------------------
+// what the last sync from invoices did
+// ---------------------------------------------------------------------------
+
+const SKIP_REASON: Record<string, string> = {
+  UNCLASSIFIED: "No VAT category",
+  INVALID: "Could not be turned into a line",
+  IN_OTHER_PERIOD: "Already claimed in another period",
+  AMOUNT_MISMATCH: "VAT categories add up to more than the total",
+};
+
+/** Pula with cents, for the cross-check figures (they are in pula, not thebe). */
+const money = (value: number): string =>
+  `P${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function syncSummary(result: SyncResult): string {
+  const { created, updated, removed } = result;
+  let text =
+    created + updated + removed === 0
+      ? `Already up to date with your invoices (${result.invoicesInFeed} in this period).`
+      : `Synced from invoices: ${created} added, ${updated} updated, ${removed} removed.`;
+  if (result.skipped.length > 0) {
+    text += ` ${result.skipped.length} invoice${result.skipped.length === 1 ? " was" : "s were"} left out, see below.`;
+  }
+  return text;
+}
+
+function SyncResultPanel({ result, onClose }: { result: SyncResult; onClose: () => void }) {
+  const sides: { label: string; data: SyncResult["crossCheck"]["output"] }[] = [
+    { label: "Sales", data: result.crossCheck.output },
+    { label: "Purchases", data: result.crossCheck.input },
+  ];
+  const verification = result.verification;
+
+  return (
+    <div className={s.card}>
+      <div className={s.spread}>
+        <div>
+          <h2>Last sync from invoices</h2>
+          <div className={`${s.muted} ${s.small}`}>
+            Invoices dated {result.period.from} to {result.period.to}
+          </div>
+        </div>
+        <button type="button" className={s.iconButton} aria-label="Dismiss" onClick={onClose}>
+          ×
+        </button>
+      </div>
+
+      <div className={s.cards} style={{ marginTop: 12 }}>
+        <div className={s.stat}>
+          <div className={s.statLabel}>Invoices found</div>
+          <div className={s.statValue}>{result.invoicesInFeed}</div>
+        </div>
+        <div className={s.stat}>
+          <div className={s.statLabel}>Lines added</div>
+          <div className={s.statValue}>{result.created}</div>
+        </div>
+        <div className={s.stat}>
+          <div className={s.statLabel}>Lines updated</div>
+          <div className={s.statValue}>{result.updated}</div>
+        </div>
+        <div className={s.stat}>
+          <div className={s.statLabel}>Lines removed</div>
+          <div className={s.statValue}>{result.removed}</div>
+          <div className={s.statNote}>invoice deleted or changed</div>
+        </div>
+      </div>
+
+      <h3 style={{ marginTop: 16 }}>
+        Do the lines add up to the invoices?{" "}
+        <Badge tone={result.crossCheck.ok ? "good" : "bad"}>{result.crossCheck.ok ? "Yes" : "No"}</Badge>
+      </h3>
+      <div className={s.tableWrap}>
+        <table className={s.table}>
+          <thead>
+            <tr>
+              <th />
+              <th className={s.num}>Invoices, before VAT</th>
+              <th className={s.num}>Lines, before VAT</th>
+              <th className={s.num}>Invoices, VAT</th>
+              <th className={s.num}>Lines, VAT</th>
+              <th>Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sides.map(({ label, data }) => (
+              <tr key={label}>
+                <td>{label}</td>
+                <td className={s.num}>{money(data.invoiceNet)}</td>
+                <td className={s.num}>{money(data.lineNet)}</td>
+                <td className={s.num}>{money(data.invoiceVat)}</td>
+                <td className={s.num}>{money(data.lineVat)}</td>
+                <td>
+                  <Badge tone={data.ok ? "good" : "bad"}>{data.ok ? "Matches" : "Differs"}</Badge>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className={`${s.muted} ${s.small}`} style={{ marginTop: 6 }}>
+        Purchase VAT includes VAT you work out yourself on imported services (reverse charge).
+      </div>
+
+      {result.rejectedKept > 0 && (
+        <div className={`${s.muted} ${s.small}`} style={{ marginTop: 8 }}>
+          {result.rejectedKept} line{result.rejectedKept === 1 ? " you rejected was" : "s you rejected were"} left as they are.
+        </div>
+      )}
+
+      {result.skipped.length > 0 && (
+        <>
+          <h3 style={{ marginTop: 16 }}>Invoices left out of the return</h3>
+          <div className={s.tableWrap}>
+            <table className={s.table}>
+              <thead>
+                <tr>
+                  <th>Invoice</th>
+                  <th>Why</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.skipped.map((item, index) => (
+                  <tr key={`${item.sourceId}-${index}`}>
+                    <td>{item.invoiceNumber ?? item.sourceId}</td>
+                    <td>
+                      <div>
+                        <Badge tone="warn">{SKIP_REASON[item.reason] ?? item.reason}</Badge>
+                      </div>
+                      <div className={`${s.muted} ${s.small}`}>{item.message}</div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {verification && (
+        <div className={s.muted} style={{ marginTop: 12 }}>
+          After the sync every line was checked again: {verification.blockers} to fix, {verification.warnings} to check.
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function VatPeriodPage() {
@@ -76,6 +225,7 @@ export default function VatPeriodPage() {
   const [rejecting, setRejecting] = useState<Line | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyPeriod, setBusyPeriod] = useState(false);
+  const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
 
   async function lineAction(line: Line, work: () => Promise<unknown>, success: string) {
     setBusyId(line._id);
@@ -91,12 +241,13 @@ export default function VatPeriodPage() {
     }
   }
 
+  // An empty `success` means the action already showed its own message.
   async function periodAction(work: () => Promise<unknown>, success: string) {
     setBusyPeriod(true);
     note.clear();
     try {
       await work();
-      note.success(success);
+      if (success) note.success(success);
       reloadAll();
     } catch (error) {
       note.error(describe(error));
@@ -116,6 +267,9 @@ export default function VatPeriodPage() {
   const toneClass = { done: s.toneDone, late: s.toneLate, soon: s.toneSoon, ok: "" }[dueTone(period)];
   const r = rec.data?.rounded;
   const latestExport = exportsLoad.data?.[0];
+  // A business that works from an imported file does not sync from invoices.
+  // (While the settings are still loading the button stays visible; the server has the last word.)
+  const syncEnabled = profile.data?.dataSource !== "import";
 
   async function download(kind: "schedule" | "report") {
     if (!latestExport) return;
@@ -123,6 +277,15 @@ export default function VatPeriodPage() {
       const file = kind === "schedule" ? await downloadSchedule(latestExport._id) : await downloadReport(latestExport._id);
       saveBlob(file.blob, file.filename);
     }, kind === "schedule" ? "The BURS schedule was downloaded." : "The reconciliation report was downloaded.");
+  }
+
+  async function syncInvoices() {
+    await periodAction(async () => {
+      const result = await syncFromInvoices(periodId);
+      setSyncResult(result);
+      if (result.crossCheck.ok) note.success(syncSummary(result));
+      else note.error(`${syncSummary(result)} The lines do not add up to your invoices, see the details below.`);
+    }, "");
   }
 
   return (
@@ -186,6 +349,8 @@ export default function VatPeriodPage() {
           busy={busyPeriod}
           onAdd={(d) => setForm({ direction: d })}
           onImport={() => setImporting(true)}
+          onSync={syncInvoices}
+          syncEnabled={syncEnabled}
           onVerify={() =>
             periodAction(async () => {
               const result = await verifyPeriod(periodId);
@@ -210,6 +375,8 @@ export default function VatPeriodPage() {
           onDownload={download}
         />
       </div>
+
+      {syncResult && syncResult.period.id === periodId && <SyncResultPanel result={syncResult} onClose={() => setSyncResult(null)} />}
 
       <div className={s.card}>
         <h2 style={{ marginBottom: 12 }}>VAT for this period</h2>

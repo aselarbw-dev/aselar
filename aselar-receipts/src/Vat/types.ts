@@ -11,6 +11,7 @@ export type VatClass = "standard" | "zero" | "exempt";
 export type ReviewStatus = "pending" | "confirmed" | "rejected";
 export type Severity = "blocker" | "warning";
 export type VatCategory = "A" | "B" | "C";
+export type VatDataSource = "invoices" | "import"; // where a business's VAT lines come from
 
 // ---------------------------------------------------------------------------
 // settings
@@ -30,6 +31,9 @@ export interface VatProfile {
   lateClaimPolicy: "warn" | "block";
   openingCreditThebe: number;
   firstPeriodStart?: string;
+  dataSource?: VatDataSource; // missing on older profiles; treated as "invoices"
+    categoryChanges?: { category: VatCategory; effectiveFrom: string; requestedAt?: string }[]; // later changes of filing category
+  currentCategory?: VatCategory; // the category in effect today (differs from `category` once a change has started)
   active: boolean;
 }
 
@@ -48,9 +52,29 @@ export type VatProfileInput = Partial<
     | "lateClaimPolicy"
     | "openingCreditThebe"
     | "firstPeriodStart"
+    | "dataSource"
   >
 >;
+// ---------------------------------------------------------------------------
+// filing category changes
+// ---------------------------------------------------------------------------
 
+export interface CategoryOption {
+  category: VatCategory;
+  dates: string[]; // YYYY-MM-DD: the days a change to this category can start on
+}
+
+export interface CategoryState {
+  initial: VatCategory; // the category the first period was created with
+  current: VatCategory; // the category in effect today
+  pending: { category: VatCategory; effectiveFrom: string } | null; // scheduled, not started yet
+  options: CategoryOption[]; // empty while a change is already scheduled
+}
+
+export interface CategoryChange {
+  category: VatCategory;
+  effectiveFrom: string; // YYYY-MM-DD
+}
 // ---------------------------------------------------------------------------
 // periods
 // ---------------------------------------------------------------------------
@@ -209,6 +233,41 @@ export interface VerifyResult {
   issues: VerifyIssue[];
   truncated: boolean;
   readiness: Readiness;
+}
+
+// ---------------------------------------------------------------------------
+// sync from invoices
+// ---------------------------------------------------------------------------
+
+export interface SyncSkipped {
+  sourceId: string;
+  invoiceNumber?: string;
+  reason: string; // UNCLASSIFIED, INVALID, IN_OTHER_PERIOD, AMOUNT_MISMATCH
+  message: string;
+  errors?: { field: string; message: string }[];
+}
+
+// In whole PULA (not thebe), unlike most other figures in this file.
+export interface SyncCrossCheckSide {
+  ok: boolean;
+  invoiceNet: number;
+  lineNet: number;
+  invoiceVat: number;
+  lineVat: number;
+}
+
+export interface SyncResult {
+  period: { id: string; status: PeriodStatus; from: string; to: string };
+  invoicesInFeed: number;
+  created: number;
+  updated: number;
+  removed: number;
+  unchanged: number;
+  rejectedKept: number;
+  alreadyCreatedByAnotherSync: number;
+  skipped: SyncSkipped[]; // invoices that could not become lines, with the reason
+  crossCheck: { ok: boolean; output: SyncCrossCheckSide; input: SyncCrossCheckSide };
+  verification: VerifyResult | null; // null when nothing changed
 }
 
 // ---------------------------------------------------------------------------

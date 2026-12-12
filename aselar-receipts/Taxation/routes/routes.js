@@ -6,12 +6,20 @@ const express = require("express");
 // Keep the exact casing of "Shared" (Render runs Linux, which is case-sensitive).
 const { protect } = require("../../Shared/protect");
 
-const { ping, getProfile, updateProfile } = require("../controllers/Vatcontroller");
+const {
+  ping,
+  getProfile,
+  updateProfile,
+  getCategoryState,
+  scheduleCategoryChange,
+  cancelCategoryChange,
+} = require("../controllers/Vatcontroller");
 const {
   listPeriods,
   getPeriod,
   changePeriodStatus,
   getReconciliation,
+  syncFromInvoices,
 } = require("../controllers/periodController");
 const {
   createLine,
@@ -38,11 +46,17 @@ router.get("/ping", protect, ping);
 router.get("/profile", protect, getProfile);
 router.put("/profile", protect, updateProfile);
 
+// Filing category: what is in effect, what could be changed to, and scheduling or cancelling a change.
+router.get("/profile/category", protect, getCategoryState);
+router.post("/profile/category-change", protect, scheduleCategoryChange);
+router.delete("/profile/category-change", protect, cancelCategoryChange);
+
 // Tax periods.
 router.get("/periods", protect, listPeriods);
 router.get("/periods/:id", protect, getPeriod);
 router.post("/periods/:id/transition", protect, changePeriodStatus);
 router.get("/periods/:id/reconciliation", protect, getReconciliation);
+router.post("/periods/:id/sync-invoices", protect, syncFromInvoices);
 
 // Lines (sales and purchases) inside a period.
 router.get("/periods/:id/lines", protect, listLines);

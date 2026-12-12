@@ -33,8 +33,8 @@ import type {
   VerifyResult,
 } from "./types";
 
-const BASE_URL = (import.meta.env.VITE_VAT_API_URL as string | undefined)?.replace(/\/$/, "") ?? "http://localhost:5015";
-const API = `${BASE_URL}/api/vat`;
+const BASE_URL = (import.meta.env.VITE_VAT_API_URL as string | undefined)?.replace(/\/$/, "") ?? "http://localhost:5015/";
+const API = `${BASE_URL}api/vat`;
 
 let tokenProvider: (() => string | null | undefined) | null = null;
 

@@ -262,7 +262,7 @@ const Invoice:React.FC = () => {
           fields: fields.map((input) => input.services),
       };
 
-      const response = await fetch(`${API_BASE}/invoice`, {
+      const response = await fetch(`${API_BASE}api/invoice`, {
           method: "POST",
           credentials: "include",
           mode: "cors",

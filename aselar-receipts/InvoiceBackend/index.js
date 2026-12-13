@@ -33,7 +33,7 @@ app.use('/api', qrInvoice);
 app.get('/health', (req, res) => {
   res.json({ 
     status: 'OK', 
-    service: 'File Service',
+    service: 'invoice Service',
     timestamp: new Date().toISOString()
   });
 });
@@ -58,7 +58,7 @@ app.use((error, req, res, next) => {
 // Initialize and start server
 const startServer = async () => {
   try {
-    console.log('📁 Initializing File Service...');
+    console.log('📁 Initializing Invoice Service...');
 
     // Step 1: Auth system (also connects DB for auth)
     const authInitialized = await initializeAuth();
@@ -75,10 +75,10 @@ const startServer = async () => {
 
     const port = process.env.PORT || 5004;
     app.listen(port, () => {
-      console.log(`📁 File Service running on port ${port}, with shared auth system`);
+      console.log(`📁 Invoice Service running on port ${port}, with shared auth system`);
     });
   } catch (error) {
-    console.error('❌ Failed to start File Service:', error);
+    console.error('❌ Failed to start Invoice Service:', error);
     process.exit(1);
   }
 };

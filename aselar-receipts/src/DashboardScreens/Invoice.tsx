@@ -24,16 +24,7 @@ interface invoiceFields{
   }
 }
 
-// VITE_INVOICE_SERVICE_URL is the plain address of the invoice service (with or without a trailing slash,
-// and without "/api"). Everything below calls `${API_BASE}/something`.
-const API_BASE = `${String(import.meta.env.VITE_INVOICE_SERVICE_URL || 'http://localhost:5004').replace(/\/+$/, '')}/api`
-
-// The login cookie does not travel between different addresses in production, so the saved token is also sent as a header
-const authHeaders = (): Record<string, string> => {
-  const token = localStorage.getItem('token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
+const API_BASE = String(import.meta.env.VITE_INVOICE_SERVICE_URL || 'http://localhost:5004/').replace(/\/+$/, '');
 const VAT_RATE = 0.14
 const CURRENCIES = ['BWP','USD','ZAR','EUR','GBP','CNY']
 
@@ -174,7 +165,7 @@ const Invoice:React.FC = () => {
     const loadRate = async () => {
       setRateLoading(true)
       try {
-        const res = await fetch(`${API_BASE}/rate/${currency}`, { credentials: 'include', headers: authHeaders() })
+        const res = await fetch(`${API_BASE}api/invoice/rate/${currency}`, { credentials: 'include' })
         const data = await res.json()
         if (!res.ok) throw new Error(data.message || 'Rate lookup failed')
         if (!cancelled) {
@@ -271,14 +262,13 @@ const Invoice:React.FC = () => {
           fields: fields.map((input) => input.services),
       };
 
-      const response = await fetch(`${API_BASE}/invoice`, {
+      const response = await fetch(`${API_BASE}api/invoice`, {
           method: "POST",
           credentials: "include",
           mode: "cors",
           headers: {
               "Content-Type": "application/json",
               "Accept": "application/json",
-              ...authHeaders(),
           },
           body: JSON.stringify(payload),
       });

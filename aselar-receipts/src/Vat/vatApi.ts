@@ -33,11 +33,21 @@ import type {
   VerifyResult,
 } from "./types";
 
-const BASE_URL = (import.meta.env.VITE_VAT_API_URL as string | undefined)?.replace(/\/$/, "") ?? "http://localhost:5015/";
+const BASE_URL = String(import.meta.env.VITE_VAT_API_URL || "http://localhost:5015").replace(/\/+$/, "");
 const API = `${BASE_URL}/api/vat`;
 
-let tokenProvider: (() => string | null | undefined) | null = null;
 
+// By default the token saved at login is sent as a Bearer header. Cookies only travel to the address
+// that set them, so they never reach this service in production (they do on localhost, which is why
+// this worked locally). setVatTokenProvider can still replace this.
+const readSavedToken = (): string | null => {
+  try {
+    return localStorage.getItem("token");
+  } catch {
+    return null;
+  }
+};
+let tokenProvider: (() => string | null | undefined) | null = readSavedToken;
 /** Use this if the app sends the token as a Bearer header instead of a cookie. */
 export function setVatTokenProvider(provider: () => string | null | undefined): void {
   tokenProvider = provider;

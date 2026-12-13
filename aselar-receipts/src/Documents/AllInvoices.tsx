@@ -64,7 +64,17 @@ const toNum = (v: unknown): number => {
   const n = parseFloat(String(v ?? '').replace(/[^0-9.-]+/g, ''));
   return Number.isFinite(n) ? n : 0;
 };
-const INVOICE_URL = String(import.meta.env.VITE_INVOICE_SERVICE_URL || 'http://localhost:5004/').replace(/\/+$/, '');
+
+// Plain address of the invoice service (set VITE_INVOICE_SERVICE_URL in production). Trailing slashes are
+// removed here; every request below adds "/api/..." itself, so do not put "/api" in the variable.
+const INVOICE_URL = String(import.meta.env.VITE_INVOICE_SERVICE_URL || 'http://localhost:5004').replace(/\/+$/, '');
+
+// The login cookie does not travel between different addresses in production, so the saved token is also sent as a header
+const authHeaders = (): Record<string, string> => {
+  const token = localStorage.getItem('token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
 const money = (n: number) =>
   n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -171,8 +181,9 @@ const AllInvoices: React.FC = () => {
   const fetchInvoices = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${INVOICE_URL}api/get-invoices`, {
+      const response = await axios.get(`${INVOICE_URL}/api/get-invoices`, {
         withCredentials: true,
+        headers: authHeaders(),
       });
       const list = response.data?.invoices || response.data;
       setInvoices(Array.isArray(list) ? list : []);
@@ -312,8 +323,9 @@ const AllInvoices: React.FC = () => {
     setDeletingId(invoiceId);
 
     try {
-      await axios.delete(`${INVOICE_URL}api/invoices/${invoiceId}`, {
+      await axios.delete(`${INVOICE_URL}/api/invoices/${invoiceId}`, {
         withCredentials: true,
+        headers: authHeaders(),
       });
       toast.success('Deleted successfully!');
       fetchInvoices();

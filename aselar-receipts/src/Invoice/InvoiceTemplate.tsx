@@ -14,8 +14,17 @@ import beep from "../assets/beep-329314.mp3"
 // Bind modal to app element for accessibility
 Modal.setAppElement('#root');
 
-// Address of the invoice service (set VITE_INVOICE_SERVICE_URL in production; defaults to localhost)
-const INVOICE_URL = String(import.meta.env.VITE_INVOICE_SERVICE_URL || 'http://localhost:5004/').replace(/\/+$/, '');
+// Plain addresses of the invoice service and the auth service (set VITE_INVOICE_SERVICE_URL and
+// VITE_AUTH_SERVICE_URL in production). Trailing slashes are removed here; every request below adds
+// "/api/..." itself, so do not put "/api" in the variables.
+const INVOICE_URL = String(import.meta.env.VITE_INVOICE_SERVICE_URL || 'http://localhost:5004').replace(/\/+$/, '');
+const AUTH_URL = String(import.meta.env.VITE_AUTH_SERVICE_URL || '').replace(/\/+$/, '');
+
+// The login cookie does not travel between different addresses in production, so the saved token is also sent as a header
+const authHeaders = (): Record<string, string> => {
+  const token = localStorage.getItem('token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
 
 type TaxCategory = 'standard' | 'zero' | 'exempt';
 
@@ -513,23 +522,20 @@ const InvoiceTemplate: React.FC = () => {
     useEffect(() => {
     async function fetchInvoice() {
       try {
-        const token = localStorage.getItem('token');
         setLoading(true);
         setError("");
 
-        // works with or without a trailing slash in VITE_AUTH_SERVICE_URL
-        const AUTH = String(import.meta.env.VITE_AUTH_SERVICE_URL || '').replace(/\/+$/, '');
-
-        const invoiceUrl = `${INVOICE_URL}api/recent-invoice${invoiceId ? `?id=${encodeURIComponent(invoiceId)}` : ''}`;
-        const profileUrl = `${AUTH}api/profile`;
+        const invoiceUrl = `${INVOICE_URL}/api/recent-invoice${invoiceId ? `?id=${encodeURIComponent(invoiceId)}` : ''}`;
+        const profileUrl = `${AUTH_URL}/api/profile`;
+        const jsonHeaders = { 'Content-Type': 'application/json', ...authHeaders() };
 
         // invoice + profile are required; business, receiver and banking are optional
         const [invoiceResponse, profileResponse, businessJson, receiverJson, bankingJson] = await Promise.all([
-          fetch(invoiceUrl, { credentials: "include", headers: { 'Authorization': `Bearer ${token}` } }),
-          fetch(profileUrl, { headers: { 'Content-Type': 'application/json' }, credentials: "include" }),
-          optionalJson(fetch(`${AUTH}api/get-business`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
-          optionalJson(fetch(`${INVOICE_URL}api/get-receiver`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
-          optionalJson(fetch(`${AUTH}api/user-banking`, { headers: { 'Content-Type': 'application/json' }, credentials: "include" })),
+          fetch(invoiceUrl, { credentials: "include", headers: authHeaders() }),
+          fetch(profileUrl, { headers: jsonHeaders, credentials: "include" }),
+          optionalJson(fetch(`${AUTH_URL}/api/get-business`, { headers: jsonHeaders, credentials: "include" })),
+          optionalJson(fetch(`${INVOICE_URL}/api/get-receiver`, { headers: jsonHeaders, credentials: "include" })),
+          optionalJson(fetch(`${AUTH_URL}/api/user-banking`, { headers: jsonHeaders, credentials: "include" })),
         ]);
 
         if (!invoiceResponse.ok) {
@@ -682,10 +688,10 @@ const InvoiceTemplate: React.FC = () => {
     try {
       const requestData = buildRequestData();
 
-      const response = await fetch(`${INVOICE_URL}api/generate-invoice-qr`, {
+      const response = await fetch(`${INVOICE_URL}/api/generate-invoice-qr`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify(requestData)
       });
 
@@ -779,11 +785,12 @@ const InvoiceTemplate: React.FC = () => {
 
       console.log('Sending SMS with PDF generation...');
 
-      const response = await fetch(`${INVOICE_URL}api/sms-invoice`, {
+      const response = await fetch(`${INVOICE_URL}/api/sms-invoice`, {
         method: 'POST',
         credentials: 'include',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...authHeaders()
         },
         body: JSON.stringify(requestData)
       });
@@ -808,11 +815,12 @@ const InvoiceTemplate: React.FC = () => {
     try {
       const requestData = buildRequestData({ phoneNumber });
 
-      const response = await fetch(`${INVOICE_URL}api/whatsapp-invoice`, {
+      const response = await fetch(`${INVOICE_URL}/api/whatsapp-invoice`, {
         method: 'POST',
         credentials: 'include',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...authHeaders()
         },
         body: JSON.stringify(requestData)
       });
@@ -968,3 +976,4 @@ const InvoiceTemplate: React.FC = () => {
 };
 
 export default InvoiceTemplate;
+

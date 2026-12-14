@@ -401,3 +401,162 @@ a {
   cursor: pointer;
   padding: 8px;
 }
+
+/* ───────── Lay-buy minimum deposit picker ───────── */
+.laybuyPicker {
+  --laybuy-accent: #2563eb;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  border-left: 4px solid var(--laybuy-accent);
+  border-radius: 10px;
+  background: rgba(128, 128, 128, 0.07);
+  font-size: 0.9rem;
+}
+
+.laybuyPickerHeader {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+
+.laybuyPickerTitle {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.laybuyPickerTotal {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+.laybuyChips {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.laybuyChip {
+  min-height: 44px; /* comfortable touch target on phones and tablets */
+  padding: 6px 4px;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.1;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.05s;
+}
+
+.laybuyChip:hover {
+  border-color: var(--laybuy-accent);
+}
+
+.laybuyChip:active {
+  transform: scale(0.97);
+}
+
+.laybuyChipActive {
+  background: var(--laybuy-accent);
+  border-color: var(--laybuy-accent);
+  color: #fff;
+}
+
+/* "No minimum" takes its own full-width row */
+.laybuyChipWide {
+  grid-column: 1 / -1;
+  min-height: 40px;
+  font-weight: 500;
+}
+
+.laybuySummary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(37, 99, 235, 0.12);
+}
+
+.laybuySummaryLabel {
+  font-size: 0.85rem;
+}
+
+.laybuySummaryAmount {
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+
+.laybuyNote {
+  margin: 12px 0 0;
+  opacity: 0.8;
+}
+
+.laybuyStatus {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.laybuyStatusOk {
+  color: #16a34a;
+}
+
+.laybuyStatusShort {
+  color: #dc2626;
+}
+
+.laybuyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.laybuyActionBtn {
+  flex: 1 1 160px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.laybuyActionBtn:hover {
+  border-color: var(--laybuy-accent);
+}
+
+.laybuyActionPrimary {
+  background: var(--laybuy-accent);
+  border-color: var(--laybuy-accent);
+  color: #fff;
+}
+
+@media (max-width: 480px) {
+  .laybuyPicker {
+    padding: 10px;
+  }
+  .laybuyChips {
+    gap: 6px;
+  }
+  .laybuySummaryAmount {
+    font-size: 1.1rem;
+  }
+  .laybuyActionBtn {
+    flex: 1 1 100%; /* stack the buttons full width on small screens */
+  }
+}

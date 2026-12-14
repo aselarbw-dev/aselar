@@ -74,6 +74,25 @@ const DEPOSIT_METHODS = ['Cash', 'Swiped', 'Orange Money', 'MyZaka', 'Pay2Cell',
 // NEW: a sale can be split across at most this many payments (the server enforces it too)
 const MAX_PAYMENT_LINES = 5;
 
+// NEW: minimum lay-buy deposit, as a percentage of the receipt total. Edit freely (lowest should stay 30).
+const LAYBUY_PERCENTS = [30, 40, 50, 60];
+// NEW: 0 means "no minimum"
+const LAYBUY_STARTING_PERCENT = 30;
+// NEW: key used to remember the default minimum-deposit percentage on this device
+const LAYBUY_PERCENT_KEY = 'laybuyMinDepositPercent';
+
+// NEW: read the saved default percentage (0 = no minimum); falls back to 30
+const readDefaultPercent = (): number => {
+  try {
+    const raw = localStorage.getItem(LAYBUY_PERCENT_KEY);
+    if (raw === null) return LAYBUY_STARTING_PERCENT;
+    const n = Number(raw);
+    return n === 0 || LAYBUY_PERCENTS.includes(n) ? n : LAYBUY_STARTING_PERCENT;
+  } catch {
+    return LAYBUY_STARTING_PERCENT;
+  }
+};
+
 // NEW: money is compared in cents so floating-point noise never blocks a correct payment
 const toCents = (n: number) => Math.round(n * 100);
 const fromCents = (c: number) => c / 100;
@@ -241,6 +260,9 @@ const [laybuyCustomer, setLaybuyCustomer] = useState<LaybuyCustomer | null>(null
 // NEW: how the lay-buy deposit was paid, picked in its own popup
 const [depositMethod, setDepositMethod] = useState<string>('');
 const [showDepositModal, setShowDepositModal] = useState<boolean>(false);
+// NEW: minimum lay-buy deposit (% of the total). The default is remembered on this device; 0 = no minimum.
+const [laybuyDefaultPercent, setLaybuyDefaultPercent] = useState<number>(() => readDefaultPercent());
+const [laybuyPercent, setLaybuyPercent] = useState<number>(() => readDefaultPercent());
 // NEW: split payment popup — shown when the amount paid is less than the total
 const [showSplitModal, setShowSplitModal] = useState<boolean>(false);
 const [splitLines, setSplitLines] = useState<SplitLine[]>([]); // payments collected so far (the first is the one typed on the receipt)
@@ -273,6 +295,28 @@ const { sellerName } = useSellerContext();
     updateCashPaid,
     clearReceipt
   } = useReceiptManager(vatEnabled);
+
+  // NEW: the smallest deposit allowed for this lay-buy, in cents (rounded UP so the percentage is never undershot)
+  const laybuyMinDepositCents =
+    saleType === 'laybuy' && laybuyPercent > 0 && total > 0
+      ? Math.ceil((toCents(total) * laybuyPercent) / 100 - 1e-9)
+      : 0;
+
+  // NEW: remember the chosen percentage as this device's default
+  const handleMakePercentDefault = () => {
+    try {
+      localStorage.setItem(LAYBUY_PERCENT_KEY, String(laybuyPercent));
+    } catch {
+      // storage unavailable: the pick still works for this lay-buy
+    }
+    setLaybuyDefaultPercent(laybuyPercent);
+    toast.info(
+      laybuyPercent === 0
+        ? 'Default set: no minimum deposit'
+        : `Default minimum deposit set to ${laybuyPercent}%`
+    );
+  };
+
   // NEW: tell the idle auto-logout whether a sale is in progress (items on the receipt)
   useEffect(() => {
     setSaleInProgress(receiptItems.length > 0);
@@ -537,6 +581,7 @@ const handlePaymentMethodSelect = (
     setSaleType('laybuy');
     setLaybuyDueDate(details.dueDate);
     setLaybuyCustomer(details.customer ?? null); // NEW
+    setLaybuyPercent(laybuyDefaultPercent); // NEW: every lay-buy starts on this device's default minimum deposit
     setShowPaymentModal(false);
     setShowDepositModal(true);
     toast.info('Lay-buy: now choose how the deposit is paid');
@@ -652,6 +697,13 @@ const handleSubmitReceipt = async () => {
     }
     if (cashPaid >= total) {
       toast.warning('Deposit covers the full total — choose a normal payment method instead');
+      return;
+    }
+    // NEW: the deposit must reach the chosen minimum percentage of the total (frontend only)
+    if (laybuyMinDepositCents > 0 && toCents(cashPaid) < laybuyMinDepositCents) {
+      toast.warning(
+        `Minimum deposit is ${laybuyPercent}% of the total: BWP ${(laybuyMinDepositCents / 100).toFixed(2)}. Enter at least that, or choose "No minimum".`
+      );
       return;
     }
     // NEW: the deposit must say how it was paid
@@ -799,6 +851,7 @@ const performSubmit = async (paymentLines: PaymentLine[] | null, tenderedAmount:
     setSaleType('full');
     setLaybuyDueDate(null);
     setLaybuyCustomer(null); // NEW
+    setLaybuyPercent(laybuyDefaultPercent); // NEW
     setDepositMethod(''); // NEW
     setPaymentMethod('');
     resetSplitState(); // NEW
@@ -861,6 +914,77 @@ const performSubmit = async (paymentLines: PaymentLine[] | null, tenderedAmount:
           dueDate={laybuyDueDate}
             vatEnabled={vatEnabled}   
         />
+
+        {/* NEW: minimum lay-buy deposit picker (frontend only). Shown once Lay-buy is chosen. */}
+        {saleType === 'laybuy' && (
+          <div className={styles.laybuyPicker}>
+            <div className={styles.laybuyPickerHeader}>
+              <span className={styles.laybuyPickerTitle}>Minimum deposit</span>
+              <span className={styles.laybuyPickerTotal}>Total BWP {total.toFixed(2)}</span>
+            </div>
+
+            <div className={styles.laybuyChips} role="group" aria-label="Minimum deposit percentage">
+              {LAYBUY_PERCENTS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  aria-pressed={laybuyPercent === p}
+                  className={`${styles.laybuyChip} ${laybuyPercent === p ? styles.laybuyChipActive : ''}`}
+                  onClick={() => setLaybuyPercent(p)}
+                >
+                  {p}%{laybuyDefaultPercent === p ? ' ★' : ''}
+                </button>
+              ))}
+              <button
+                type="button"
+                aria-pressed={laybuyPercent === 0}
+                className={`${styles.laybuyChip} ${styles.laybuyChipWide} ${laybuyPercent === 0 ? styles.laybuyChipActive : ''}`}
+                onClick={() => setLaybuyPercent(0)}
+              >
+                No minimum{laybuyDefaultPercent === 0 ? ' ★' : ''}
+              </button>
+            </div>
+
+            {laybuyPercent > 0 ? (
+              <>
+                <div className={styles.laybuySummary}>
+                  <span className={styles.laybuySummaryLabel}>Deposit needed ({laybuyPercent}%)</span>
+                  <span className={styles.laybuySummaryAmount}>BWP {(laybuyMinDepositCents / 100).toFixed(2)}</span>
+                </div>
+                {laybuyMinDepositCents > 0 && (
+                  <p
+                    className={`${styles.laybuyStatus} ${
+                      toCents(cashPaid) < laybuyMinDepositCents ? styles.laybuyStatusShort : styles.laybuyStatusOk
+                    }`}
+                  >
+                    {toCents(cashPaid) < laybuyMinDepositCents
+                      ? `Short by BWP ${((laybuyMinDepositCents - toCents(cashPaid)) / 100).toFixed(2)}`
+                      : '✓ Minimum deposit met'}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className={styles.laybuyNote}>No minimum deposit for this lay-buy.</p>
+            )}
+
+            <div className={styles.laybuyActions}>
+              {laybuyPercent > 0 && laybuyMinDepositCents > 0 && (
+                <button
+                  type="button"
+                  className={`${styles.laybuyActionBtn} ${styles.laybuyActionPrimary}`}
+                  onClick={() => updateCashPaid(fromCents(laybuyMinDepositCents))}
+                >
+                  Set deposit to BWP {(laybuyMinDepositCents / 100).toFixed(2)}
+                </button>
+              )}
+              {laybuyPercent !== laybuyDefaultPercent && (
+                <button type="button" className={styles.laybuyActionBtn} onClick={handleMakePercentDefault}>
+                  Make {laybuyPercent === 0 ? 'No minimum' : `${laybuyPercent}%`} my default
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         
         {/* Add the compose button and related controls */}
         <div className={styles.receiptActions}>

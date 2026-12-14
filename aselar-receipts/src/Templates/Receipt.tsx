@@ -29,6 +29,8 @@ interface ReceiptData {
   discountName?: string;
   discountValue?: number;
   discountType?: string;
+  receiptType?: 'product' | 'service'; // NEW: missing on old receipts = product
+  vatEnabled?: boolean; // NEW: missing on old receipts = VAT was charged
   change: string;
   cash: string;
   date?: string;
@@ -173,6 +175,11 @@ const Receipt: React.FC = () => {
   const displayVat = receipt?.vatAmount ?? displaySubtotal * 0.14;
   const displayGrandTotal = receipt?.grandTotal ?? parseFloat(receipt?.total || '0');
   const hasDiscount = receipt?.discountValue && receipt.discountValue > 0;
+
+  // NEW: services receipts use their own wording; receipts made with VAT off hide the VAT row
+  const isService = receipt?.receiptType === 'service';
+  const showVat = receipt?.vatEnabled !== false;
+  const receiptTitle = isService ? 'SERVICE RECEIPT' : 'SALES RECEIPT';
 
   const getSellerName = () => seller?.name || profileData?.nameOfBusiness || "Unknown Seller";
 
@@ -337,7 +344,7 @@ const Receipt: React.FC = () => {
         </div>
 
         <div className={styles.receiptHeader}>
-          <h3>SALES RECEIPT</h3>
+          <h3>{receiptTitle}</h3>
           {(receipt.date || receipt.createdAt) && (
             <h4>Date: {new Date(receipt.date || receipt.createdAt!).toLocaleDateString()}</h4>
           )}
@@ -345,10 +352,10 @@ const Receipt: React.FC = () => {
         </div>
   
         <div className={styles.items}>
-          <h4>Product</h4>
-          <h4>Qty</h4>
-          <h4>Price(P)</h4>
-          <h4>Unit</h4>
+          <h4>{isService ? 'Service' : 'Product'}</h4>
+          <h4>{isService ? 'Duration' : 'Qty'}</h4>
+          <h4>{isService ? 'Rate(P)' : 'Price(P)'}</h4>
+          <h4>{isService ? 'Per' : 'Unit'}</h4>
         </div>
   
         {receipt.inputs && receipt.inputs.length > 0 ? (
@@ -363,7 +370,7 @@ const Receipt: React.FC = () => {
             ))}
           </div>
         ) : (
-          <p className={styles.noProducts}>No products found.</p>
+          <p className={styles.noProducts}>{isService ? 'No services found.' : 'No products found.'}</p>
         )}
   
         <div className={styles.divider}></div>
@@ -381,10 +388,12 @@ const Receipt: React.FC = () => {
             </div>
           )}
 
-          <div className={styles.total}>
-            <h4 className={styles.totalHeader}>VAT (14%)-P</h4>
-            <div className={styles.totalAmount}>BWP {displayVat.toFixed(2)}</div>
-          </div>
+          {showVat && (
+            <div className={styles.total}>
+              <h4 className={styles.totalHeader}>VAT (14%)-P</h4>
+              <div className={styles.totalAmount}>BWP {displayVat.toFixed(2)}</div>
+            </div>
+          )}
 
           <div className={styles.total}>
             <h4 className={styles.totalHeader}>Total-P</h4>
@@ -626,7 +635,7 @@ const handleEmailModalSubmit = async (customerEmail: string) => {
         </div>
 
         <div className={styles.receiptHeader}>
-          <h3>SALES RECEIPT</h3>
+          <h3>{receiptTitle}</h3>
           {(receipt.date || receipt.createdAt) && (
             <h4>Date: {new Date(receipt.date || receipt.createdAt!).toLocaleDateString()}</h4>
           )}
@@ -634,10 +643,10 @@ const handleEmailModalSubmit = async (customerEmail: string) => {
         </div>
   
         <div className={styles.items}>
-          <h4>Product</h4>
-          <h4>Qty</h4>
-          <h4>Price(P)</h4>
-          <h4>Unit</h4>
+          <h4>{isService ? 'Service' : 'Product'}</h4>
+          <h4>{isService ? 'Duration' : 'Qty'}</h4>
+          <h4>{isService ? 'Rate(P)' : 'Price(P)'}</h4>
+          <h4>{isService ? 'Per' : 'Unit'}</h4>
         </div>
   
         {receipt.inputs && receipt.inputs.length > 0 ? (
@@ -652,7 +661,7 @@ const handleEmailModalSubmit = async (customerEmail: string) => {
             ))}
           </div>
         ) : (
-          <p className={styles.noProducts}>No products found.</p>
+          <p className={styles.noProducts}>{isService ? 'No services found.' : 'No products found.'}</p>
         )}
   
         <div className={styles.divider}></div>
@@ -670,10 +679,12 @@ const handleEmailModalSubmit = async (customerEmail: string) => {
             </div>
           )}
 
-          <div className={styles.total}>
-            <h4 className={styles.totalHeader}>VAT (14%)-P</h4>
-            <div className={styles.totalAmount}>BWP {displayVat.toFixed(2)}</div>
-          </div>
+          {showVat && (
+            <div className={styles.total}>
+              <h4 className={styles.totalHeader}>VAT (14%)-P</h4>
+              <div className={styles.totalAmount}>BWP {displayVat.toFixed(2)}</div>
+            </div>
+          )}
 
           <div className={styles.total}>
             <h4 className={styles.totalHeader}>Total-P</h4>

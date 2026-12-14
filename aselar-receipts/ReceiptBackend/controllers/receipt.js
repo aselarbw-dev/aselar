@@ -1,7 +1,7 @@
 const {connectDB,mongoose}=require("../../Shared/config.js");
 const asyncHandler = require("express-async-handler");
 
-// Create a receipt (updated to handle VAT and discounts)
+// Create a receipt (updated to handle VAT, discounts and service receipts)
 const receipt = asyncHandler(async (req, res) => {
   const { 
     inputs, 
@@ -12,7 +12,9 @@ const receipt = asyncHandler(async (req, res) => {
     change,
     discountName = "",
     discountValue = 0,
-    discountType = "fixed" 
+    discountType = "fixed",
+    receiptType = "product", // NEW: 'product' | 'service'
+    vatEnabled = true        // NEW: false = no VAT on this receipt
   } = req.body;
 
   try {
@@ -32,6 +34,10 @@ const receipt = asyncHandler(async (req, res) => {
     if (typeof change !== 'number' || change < 0) {
       return res.status(400).json({ message: 'Valid change amount is required' });
     }
+    // NEW
+    if (!['product', 'service'].includes(receiptType)) {
+      return res.status(400).json({ message: 'Receipt type must be product or service' });
+    }
     
     const newReceipt = new Receipt({  // ← FIXED: Use new Model() for full hook chain
       inputs,
@@ -40,6 +46,8 @@ const receipt = asyncHandler(async (req, res) => {
       grandTotal,
       cash,
       change,
+      receiptType,                      // NEW
+      vatEnabled: vatEnabled !== false, // NEW
       user: req.user._id, // Ensure user ID is included
       ...(discountValue > 0 && {      // Only include if discount exists
         discountName,

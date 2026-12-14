@@ -8,6 +8,12 @@ import { formatNumber } from "../Helperfunctions/formatNumbers";
 import { useNavigate, Link } from "react-router-dom";
 import Spinner from "../Spinners/Spinner";
 import NumericInput from "../utility/NumericInput";
+
+const VAT_RATE = 0.14; // 14% VAT in Botswana
+
+// NEW: suggestions for the "Per" box in services mode (any text is still allowed)
+const SERVICE_PERIODS = ['hour', 'day', 'night', 'week', 'month', 'session', 'job'];
+
 interface InputField {
   id: number;
   values: {
@@ -93,12 +99,39 @@ const Receipt: React.FC = () => {
     value: 0,
     isPercentage: false
   });
+
+  // NEW: services mode (sell by rate of time: hour, day, night...). Remembered on this device.
+  const [isService, setIsService] = useState<boolean>(
+    () => localStorage.getItem('quickReceiptMode') === 'service'
+  );
+  // NEW: VAT toggle. Same key as the POS screen, so a non-VAT-registered business switches it off once.
+  const [vatEnabled, setVatEnabled] = useState<boolean>(
+    () => localStorage.getItem('vatEnabled') !== 'false'
+  );
   
   const navigate = useNavigate();
 {/*  const showSendersNumber = () => {
     setShow(!show);
   };
 */}
+
+  // NEW: the same fields mean different things in each mode, so only switch with no lines on the receipt
+  const handleServiceToggle = (checked: boolean) => {
+    if (inputs.length > 0) {
+      toast.warning('Remove the current lines before switching between products and services.');
+      return;
+    }
+    setIsService(checked);
+    setIsSaved(false);
+    localStorage.setItem('quickReceiptMode', checked ? 'service' : 'product');
+  };
+
+  // NEW
+  const handleVatToggle = (checked: boolean) => {
+    setVatEnabled(checked);
+    setIsSaved(false);
+    localStorage.setItem('vatEnabled', String(checked));
+  };
  
   const handleAddInputs = () => {
     if (inputs.length > 6) {
@@ -147,7 +180,7 @@ const Receipt: React.FC = () => {
 
   useEffect(() => {
     const calculatedSubtotal = inputs.reduce((acc, input) => acc + input.values.field1 * input.values.field2, 0);
-    const calculatedVat = calculatedSubtotal * 0.14;
+    const calculatedVat = vatEnabled ? calculatedSubtotal * VAT_RATE : 0; // CHANGED: no VAT when switched off
     
     let discountAmount = 0;
     if (discount.value > 0) {
@@ -161,15 +194,18 @@ const Receipt: React.FC = () => {
     setSubtotal(calculatedSubtotal);
     setVatAmount(calculatedVat);
     setTotalAfterVat(calculatedTotal);
-  }, [inputs, discount]);
+  }, [inputs, discount, vatEnabled]);
 
   useEffect(() => {
     const savedInputs = localStorage.getItem('inputs');
     const savedTotal = localStorage.getItem('total');
     const savedSubtraction = localStorage.getItem('subtraction');
     const savedDiscount = localStorage.getItem('discount');
+    // NEW: a saved draft remembers whether it was a products or a services receipt
+    const savedType = localStorage.getItem('quickReceiptType');
 
     if (savedInputs) setInputs(JSON.parse(savedInputs));
+    if (savedInputs && savedType) setIsService(savedType === 'service');
     if (savedTotal) setSubtotal(JSON.parse(savedTotal));
     if (savedSubtraction) setSubtraction(JSON.parse(savedSubtraction));
     if (savedDiscount) setDiscount(JSON.parse(savedDiscount));
@@ -182,6 +218,7 @@ const Receipt: React.FC = () => {
     localStorage.setItem('totalAfterVat', JSON.stringify(totalAfterVat));
     localStorage.setItem('subtraction', JSON.stringify(subtraction));
     localStorage.setItem('discount', JSON.stringify(discount));
+    localStorage.setItem('quickReceiptType', isService ? 'service' : 'product'); // NEW
     setIsSaved(true);
   };
 
@@ -189,6 +226,17 @@ const Receipt: React.FC = () => {
     if (inputs.length === 0) {
       toast.error("You cannot submit a receipt without entries.");
       return;
+    }
+
+    // NEW: a service line needs a description, a duration and a rate period
+    if (isService) {
+      const incomplete = inputs.some(
+        (i) => !i.values.field3.trim() || !i.values.field4.trim() || i.values.field1 <= 0
+      );
+      if (incomplete) {
+        toast.error("Each service needs a description, a duration and what the rate is per (hour, day, night...).");
+        return;
+      }
     }
     
     setLoading(true);
@@ -202,6 +250,8 @@ const Receipt: React.FC = () => {
         grandTotal: totalAfterVat,
         cash: subtraction.value,
         change: finalChange,
+        receiptType: isService ? 'service' : 'product', // NEW
+        vatEnabled, // NEW
         ...(discount.value > 0 && {
           discountName: discount.name,
           discountValue: discount.value,
@@ -219,7 +269,7 @@ const Receipt: React.FC = () => {
   
       if (!response.ok) {
         const errData = await response.json();
-        throw new Error(errData.error || `HTTP ${response.status}: ${response.statusText}`);
+        throw new Error(errData.error || errData.message || `HTTP ${response.status}: ${response.statusText}`);
       }
   
       const data = await response.json();
@@ -242,6 +292,7 @@ localStorage.removeItem('vatAmount');
 localStorage.removeItem('totalAfterVat');
 localStorage.removeItem('subtraction');
 localStorage.removeItem('discount');
+localStorage.removeItem('quickReceiptType'); // NEW
 
 navigate("/receipt-template");
     } catch (error) {
@@ -258,7 +309,7 @@ navigate("/receipt-template");
       <div className={receipts.mainReceipt}>
         <div className={receipts.receiptTitle}>
           <div></div>
-          <h4>Prepare Quick Receipt</h4>
+          <h4>{isService ? 'Prepare Service Receipt' : 'Prepare Quick Receipt'}</h4>
           <button
             onClick={handleSaveData}
             className={`${receipts.saveButton} ${isSaved ? receipts.active : receipts.inactive}`}
@@ -266,43 +317,115 @@ navigate("/receipt-template");
             {isSaved ? 'Saved!' : 'Save '}
           </button>
         </div>
+
+        {/* NEW: services + VAT toggles */}
+        <div className={receipts.modeBar}>
+          <label className={receipts.toggleLabel}>
+            <input
+              type="checkbox"
+              checked={isService}
+              onChange={(e) => handleServiceToggle(e.target.checked)}
+            />
+            Services (sell by hour, day, night...)
+          </label>
+          <label className={receipts.toggleLabel}>
+            <input
+              type="checkbox"
+              checked={vatEnabled}
+              onChange={(e) => handleVatToggle(e.target.checked)}
+            />
+            Charge VAT (14%)
+          </label>
+        </div>
                    
         <div className={receipts.receiptForm}>
           <div className={receipts.titles}>
-            <div className="product"><h4>Product</h4></div>
-            <div className="quantity"><h4>Quantity</h4></div>
-            <div className="unit"><h4>Unit(kg)</h4></div>
-            <div className="price"><h4>Price(P)</h4></div>
+            {isService ? (
+              <>
+                <div className="product"><h4>Service</h4></div>
+                <div className="quantity"><h4>Duration</h4></div>
+                <div className="unit"><h4>Per</h4></div>
+                <div className="price"><h4>Rate(P)</h4></div>
+              </>
+            ) : (
+              <>
+                <div className="product"><h4>Product</h4></div>
+                <div className="quantity"><h4>Quantity</h4></div>
+                <div className="unit"><h4>Unit(kg)</h4></div>
+                <div className="price"><h4>Price(P)</h4></div>
+              </>
+            )}
           </div>
+
+          {/* NEW: suggestions for the "Per" box (services mode) */}
+          <datalist id="service-periods">
+            {SERVICE_PERIODS.map((p) => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
 
           {inputs.map((input) => (
             <div key={input.id} className={receipts.flexInputs}>
-              <input
-                type="text"
-                placeholder="Product"
-                value={input.values.field3}
-                onChange={(e) => handleInputChange(input.id, 'field3', e.target.value)}
-              />
-              <NumericInput
-                placeholder="quantity"
-                value={input.values.field1}
-                onValueChange={(v) => handleInputChange(input.id, 'field1', v)}
-                step="0.01"
-                min={0}
-              />
-              <input
-                type="text"
-                placeholder="unit"
-                value={input.values.field4}
-                onChange={(e) => handleInputChange(input.id, 'field4', e.target.value)}
-              />
-              <NumericInput
-                placeholder="Price"
-                value={input.values.field2}
-                onValueChange={(v) => handleInputChange(input.id, 'field2', v)}
-                step="0.01"
-                min={0}
-              />
+              {isService ? (
+                <>
+                  <input
+                    type="text"
+                    placeholder="Service e.g. Room, Guard"
+                    value={input.values.field3}
+                    onChange={(e) => handleInputChange(input.id, 'field3', e.target.value)}
+                  />
+                  <NumericInput
+                    placeholder="duration"
+                    value={input.values.field1}
+                    onValueChange={(v) => handleInputChange(input.id, 'field1', v)}
+                    step="0.01"
+                    min={0}
+                  />
+                  <input
+                    type="text"
+                    list="service-periods"
+                    placeholder="hour / day / night"
+                    value={input.values.field4}
+                    onChange={(e) => handleInputChange(input.id, 'field4', e.target.value)}
+                  />
+                  <NumericInput
+                    placeholder="Rate"
+                    value={input.values.field2}
+                    onValueChange={(v) => handleInputChange(input.id, 'field2', v)}
+                    step="0.01"
+                    min={0}
+                  />
+                </>
+              ) : (
+                <>
+                  <input
+                    type="text"
+                    placeholder="Product"
+                    value={input.values.field3}
+                    onChange={(e) => handleInputChange(input.id, 'field3', e.target.value)}
+                  />
+                  <NumericInput
+                    placeholder="quantity"
+                    value={input.values.field1}
+                    onValueChange={(v) => handleInputChange(input.id, 'field1', v)}
+                    step="0.01"
+                    min={0}
+                  />
+                  <input
+                    type="text"
+                    placeholder="unit"
+                    value={input.values.field4}
+                    onChange={(e) => handleInputChange(input.id, 'field4', e.target.value)}
+                  />
+                  <NumericInput
+                    placeholder="Price"
+                    value={input.values.field2}
+                    onValueChange={(v) => handleInputChange(input.id, 'field2', v)}
+                    step="0.01"
+                    min={0}
+                  />
+                </>
+              )}
               <IconContext.Provider value={{className: receipts.delete}}>
                 <FaTrash color="red" onClick={() => handleRemoveInput(input.id)} />
               </IconContext.Provider>
@@ -314,10 +437,13 @@ navigate("/receipt-template");
               <h3>Subtotal BWP</h3>
               <div>{formatNumber(subtotal)}</div>
             </div>
-            <div className={receipts.total}>
-              <h3>VAT (14%) BWP</h3>
-              <div>{formatNumber(vatAmount)}</div>
-            </div>
+            {/* CHANGED: the VAT row only shows when VAT is being charged */}
+            {vatEnabled && (
+              <div className={receipts.total}>
+                <h3>VAT (14%) BWP</h3>
+                <div>{formatNumber(vatAmount)}</div>
+              </div>
+            )}
             {discount.value > 0 && (
               <div className={receipts.total}>
                 <h3>Discount ({discount.name}) BWP</h3>

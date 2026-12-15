@@ -145,6 +145,12 @@ class PDFServiceJsPDF {
     const sellerName = receiptsData.sellerName || businessName || 'Unknown Seller';
     const items = Array.isArray(receiptsData.inputs) ? receiptsData.inputs : [];
 
+    // NEW: services receipts, VAT switched off, and how the customer paid.
+    // Older receipts have none of these, so they fall back to the original product layout.
+    const isService = receiptsData.receiptType === 'service';
+    const showVat = receiptsData.vatEnabled !== false;
+    const paymentMethod = String(receiptsData.paymentMethod || '').trim();
+
     const dateStr = new Date(
       receiptsData.date || receiptsData.createdAt || Date.now()
     ).toLocaleDateString('en-GB', {
@@ -229,9 +235,10 @@ class PDFServiceJsPDF {
     });
 
     // Receipt title, number and date (right)
-    font('bold', 24);
+    // NEW: "SERVICE RECEIPT" is longer, so it is set smaller to stay clear of the business name
+    font('bold', isService ? 16 : 24);
     color(C.white);
-    pdf.text('RECEIPT', pageW - margin, 18, { align: 'right' });
+    pdf.text(isService ? 'SERVICE RECEIPT' : 'RECEIPT', pageW - margin, isService ? 17 : 18, { align: 'right' });
     font('normal', 10);
     color(C.softWhite);
     pdf.text(`No. ${receiptsData.receiptsNumber || 'N/A'}`, pageW - margin, 26, { align: 'right' });
@@ -248,7 +255,7 @@ class PDFServiceJsPDF {
     const fields = [
       { x: margin + 6, label: 'SERVED BY', value: sellerShown },
       { x: margin + contentW * 0.55, label: 'DATE ISSUED', value: dateStr },
-      { x: margin + contentW * 0.82, label: 'ITEMS', value: String(items.length) }
+      { x: margin + contentW * 0.82, label: isService ? 'SERVICES' : 'ITEMS', value: String(items.length) }
     ];
     fields.forEach((f) => {
       font('bold', 7);
@@ -276,10 +283,11 @@ class PDFServiceJsPDF {
       font('bold', 8);
       color(C.white);
       pdf.text('#', margin + 5, yy + 6, { align: 'center' });
-      pdf.text('ITEM', itemX, yy + 6);
-      pdf.text('QTY', qtyR, yy + 6, { align: 'right' });
-      pdf.text('UNIT', unitX, yy + 6);
-      pdf.text('PRICE', priceR, yy + 6, { align: 'right' });
+      // NEW: services use their own column names (same columns, same data fields)
+      pdf.text(isService ? 'SERVICE' : 'ITEM', itemX, yy + 6);
+      pdf.text(isService ? 'DURATION' : 'QTY', qtyR, yy + 6, { align: 'right' });
+      pdf.text(isService ? 'PER' : 'UNIT', unitX, yy + 6);
+      pdf.text(isService ? 'RATE' : 'PRICE', priceR, yy + 6, { align: 'right' });
       pdf.text('TOTAL', totalR, yy + 6, { align: 'right' });
     };
 
@@ -289,12 +297,13 @@ class PDFServiceJsPDF {
     if (items.length === 0) {
       font('normal', 9.5);
       color(C.muted);
-      pdf.text('No items on this receipt.', itemX, y + 7);
+      pdf.text(isService ? 'No services on this receipt.' : 'No items on this receipt.', itemX, y + 7);
       y += 10;
     }
 
     items.forEach((input, index) => {
-      // Schema: field1 = quantity, field2 = unit price, field3 = name, field4 = unit
+      // Schema: field1 = quantity (or duration), field2 = unit price (or rate),
+      // field3 = name (or service), field4 = unit (or rate period: hour/day/night...)
       const qty = Number(input.field1) || 0;
       const unitPrice = Number(input.field2) || 0;
       const lineTotal = qty * unitPrice;
@@ -338,8 +347,10 @@ class PDFServiceJsPDF {
     // ---------- TOTALS CARD ----------
     const discountValue = Number(receiptsData.discountValue) || 0;
     const showDiscount = discountValue > 0;
-    const summaryRows = 2 + (showDiscount ? 1 : 0); // subtotal, (discount), VAT
-    const totalsH = summaryRows * 7 + 12 + 7 + 14 + 4;
+    // subtotal, (discount), (VAT). NEW: VAT row is left out when VAT was switched off
+    const summaryRows = 1 + (showDiscount ? 1 : 0) + (showVat ? 1 : 0);
+    // NEW: one extra row when the payment method is shown
+    const totalsH = summaryRows * 7 + 12 + 7 + 14 + 4 + (paymentMethod ? 7 : 0);
 
     if (y + totalsH > bottomLimit) {
       pdf.addPage();
@@ -365,7 +376,9 @@ class PDFServiceJsPDF {
         : 'Discount';
       summaryRow(discountLabel, `-${money(discountValue)}`, { valueColor: C.green });
     }
-    summaryRow('VAT', money(receiptsData.vatAmount));
+    if (showVat) {
+      summaryRow('VAT', money(receiptsData.vatAmount));
+    }
 
     y += 1;
     fill(C.navy);
@@ -377,7 +390,14 @@ class PDFServiceJsPDF {
     pdf.text(money(receiptsData.grandTotal), boxX + boxW - 4, y + 8, { align: 'right' });
     y += 12 + 3;
 
-    summaryRow('Cash Paid', money(receiptsData.cash));
+    // NEW: with a payment method on the receipt, say how it was paid and call the amount "Amount Paid"
+    // (so a card payment is not labelled "Cash Paid"). Older receipts keep the original "Cash Paid".
+    if (paymentMethod) {
+      summaryRow('Paid by', pdf.splitTextToSize(paymentMethod, 40)[0]);
+      summaryRow('Amount Paid', money(receiptsData.cash));
+    } else {
+      summaryRow('Cash Paid', money(receiptsData.cash));
+    }
     summaryRow('Change', money(receiptsData.change), { bold: true });
 
     // ---------- FOOTER (every page) ----------

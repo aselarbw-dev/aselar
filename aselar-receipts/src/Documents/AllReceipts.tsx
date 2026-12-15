@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef} from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'react-toastify';
@@ -14,6 +14,9 @@ import { ClipLoader } from 'react-spinners';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import styles from './AllReceipts.module.css';
+
+// NEW: receipts shown per page (paging now happens in the browser)
+const PAGE_SIZE = 8;
 
 interface ReceiptItem {
   field1: number;
@@ -43,6 +46,8 @@ interface ReceiptData {
   company?: Company;
   refNo?: string;
   seller?: string;
+  receiptsNumber?: string; // NEW: the number printed on the receipt, e.g. RC-1A2B3C4D
+  paymentMethod?: string; // NEW: Cash, Swiped... (missing on older receipts)
 }
 
 interface BusinessData {
@@ -61,6 +66,28 @@ interface ProfileData {
   businessPhone: string;
   profilePicture: string;
 }
+
+// NEW: one line in a summary table
+interface SummaryRow {
+  label: string;
+  detail: string;
+  amount: number;
+}
+
+// NEW: safe number from the string/number values coming back from the API
+const num = (v: unknown): number => parseFloat(String(v ?? 0)) || 0;
+
+// NEW: 3 -> "3", 2.5 -> "2.50"
+const fmtQty = (n: number): string => (n % 1 === 0 ? String(n) : n.toFixed(2));
+
+// NEW: the same date key the receipt loader uses to look up the daily seller
+const sellerDateKey = (r: ReceiptData): string => {
+  try {
+    return new Date(r.date || r.createdAt || new Date()).toISOString().split('T')[0];
+  } catch {
+    return '';
+  }
+};
 
 interface DeleteModalProps {
   isOpen: boolean;
@@ -117,26 +144,72 @@ const DeleteConfirmationModal: React.FC<DeleteModalProps> = ({
   );
 };
 
-interface TotalsModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  totalSales: number;
-  totalReceipts: number;
-  totalCash: number;
+// NEW: a titled table used for sales by seller / by method / items sold
+interface SummaryTableProps {
+  title: string;
+  labelHeader: string;
+  detailHeader: string;
+  rows: SummaryRow[];
 }
 
-const TotalsModal: React.FC<TotalsModalProps> = ({
+const SummaryTable: React.FC<SummaryTableProps> = ({ title, labelHeader, detailHeader, rows }) => (
+  <div className={styles.summarySection}>
+    <h4 className={styles.summaryTitle}>{title}</h4>
+    {rows.length === 0 ? (
+      <p className={styles.summaryEmpty}>Nothing to show.</p>
+    ) : (
+      <table className={styles.summaryTable}>
+        <thead>
+          <tr>
+            <th>{labelHeader}</th>
+            <th>{detailHeader}</th>
+            <th className={styles.numCell}>Amount (BWP)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.label}>
+              <td>{row.label}</td>
+              <td>{row.detail}</td>
+              <td className={styles.numCell}>{row.amount.toFixed(2)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    )}
+  </div>
+);
+
+interface SummaryModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  receiptCount: number;
+  totalSales: number;
+  totalReceived: number;
+  bySeller: SummaryRow[];
+  byMethod: SummaryRow[];
+  items: SummaryRow[];
+  pendingSellers: number;
+  filtersActive: boolean;
+}
+
+const SummaryModal: React.FC<SummaryModalProps> = ({
   isOpen,
   onClose,
+  receiptCount,
   totalSales,
-  totalReceipts,
-  totalCash
+  totalReceived,
+  bySeller,
+  byMethod,
+  items,
+  pendingSellers,
+  filtersActive
 }) => {
   if (!isOpen) return null;
 
   return (
     <div className={styles.modalOverlay} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+      <div className={`${styles.modal} ${styles.modalWide}`} onClick={(e) => e.stopPropagation()}>
         <div className={styles.modalHeader}>
           <FontAwesomeIcon icon={faCalculator} className={styles.warningIcon} />
           <h3>Sales Summary</h3>
@@ -144,23 +217,37 @@ const TotalsModal: React.FC<TotalsModalProps> = ({
             <FontAwesomeIcon icon={faTimes} />
           </button>
         </div>
-        <div className={styles.modalBody}>
+        <div className={`${styles.modalBody} ${styles.summaryBody}`}>
           <div className={styles.totalsPanel}>
             <div className={styles.totalsPanelItem}>
               <span className={styles.totalsPanelLabel}>Total Receipts</span>
-              <span className={styles.totalsPanelValue}>{totalReceipts}</span>
+              <span className={styles.totalsPanelValue}>{receiptCount}</span>
             </div>
             <div className={styles.totalsPanelItem}>
               <span className={styles.totalsPanelLabel}>Total Sales (BWP)</span>
               <span className={styles.totalsPanelValue}>{totalSales.toFixed(2)}</span>
             </div>
             <div className={styles.totalsPanelItem}>
-              <span className={styles.totalsPanelLabel}>Total Cash Received (BWP)</span>
-              <span className={styles.totalsPanelValue}>{totalCash.toFixed(2)}</span>
+              <span className={styles.totalsPanelLabel}>Total Received (BWP)</span>
+              <span className={styles.totalsPanelValue}>{totalReceived.toFixed(2)}</span>
             </div>
           </div>
-          <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.75rem' }}>
-            Totals are calculated across all receipts on record, not just the current page.
+
+          <p className={styles.summaryNote}>
+            {filtersActive
+              ? 'Based on all receipts that match your filters, not just this page.'
+              : 'Based on all receipts on record, not just this page.'}
+          </p>
+          {pendingSellers > 0 && (
+            <p className={styles.summaryNote}>Looking up sellers for {pendingSellers} more day(s)…</p>
+          )}
+
+          <SummaryTable title="Sales by seller" labelHeader="Seller" detailHeader="Receipts" rows={bySeller} />
+          <SummaryTable title="Sales by payment method" labelHeader="Method" detailHeader="Receipts" rows={byMethod} />
+          <SummaryTable title="Items sold" labelHeader="Item" detailHeader="Quantity" rows={items} />
+
+          <p className={styles.summaryNote}>
+            Item amounts are line values before VAT and discounts, so they will not add up to Total Sales.
           </p>
         </div>
       </div>
@@ -169,13 +256,12 @@ const TotalsModal: React.FC<TotalsModalProps> = ({
 };
 
 const AllReceipts: React.FC = () => {
-  const [receipts, setReceipts] = useState<ReceiptData[]>([]);
+  // CHANGED: all receipts are loaded once; filtering, paging and totals happen in the browser
+  const [allReceipts, setAllReceipts] = useState<ReceiptData[]>([]);
   const [businessData, setBusinessData] = useState<BusinessData | null>(null);
   const [profileData, setProfileData] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [totalPages, setTotalPages] = useState<number>(1);
-  const [totalReceipts, setTotalReceipts] = useState<number>(0);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteModal, setDeleteModal] = useState<{
     isOpen: boolean;
@@ -187,14 +273,17 @@ const AllReceipts: React.FC = () => {
     receiptName: ''
   });
 
-  // Aggregate totals across ALL receipts (not just the current page)
-  const [totalsModalOpen, setTotalsModalOpen] = useState<boolean>(false);
-  const [aggregateTotals, setAggregateTotals] = useState<{
-    totalSales: number;
-    totalCash: number;
-    count: number;
-  }>({ totalSales: 0, totalCash: 0, count: 0 });
-  const [totalsLoading, setTotalsLoading] = useState<boolean>(false);
+  // NEW: filters
+  const [searchTerm, setSearchTerm] = useState<string>('');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
+
+  // Sales summary modal
+  const [summaryOpen, setSummaryOpen] = useState<boolean>(false);
+
+  // NEW: daily seller per date (undefined = not looked up yet, null = looked up, none on record)
+  const [sellerByDate, setSellerByDate] = useState<Record<string, string | null>>({});
+  const requestedDates = useRef<Set<string>>(new Set());
 
   const receiptRefs = useRef<(HTMLDivElement | null)[]>([]);
 
@@ -225,34 +314,8 @@ const AllReceipts: React.FC = () => {
     fetchBusinessAndProfile();
   }, []);
 
-  useEffect(() => {
-    fetchReceipts(currentPage);
-  }, [currentPage]);
-
-  const fetchReceipts = async (page: number) => {
-    try {
-      
-      const response = await axios.get(`${import.meta.env.VITE_RECEIPT_BACKEND_SERVICE_URL}api/all-receipts`, {
-        headers: { "Authorization": `Bearer ${localStorage.getItem('token')}` },
-        params: { page, limit: 8 },
-        withCredentials: true,
-      });
-      
-      setReceipts(response.data.receipts || response.data);
-      setTotalPages(response.data.totalPages || Math.ceil((response.data.total || response.data.length) / 8));
-      setTotalReceipts(response.data.total || response.data.length);
-    } catch (error) {
-      console.error(error);
-      toast.error('Failed to fetch receipts');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Fetches every receipt (across all pages) to compute an accurate grand total.
-  // Falls back gracefully if the backend doesn't support a "fetch all" query.
-  const fetchAggregateTotals = async () => {
-    setTotalsLoading(true);
+  // CHANGED: one fetch of every receipt (the backend returns them all anyway)
+  const fetchReceipts = async () => {
     try {
       const response = await axios.get(`${import.meta.env.VITE_RECEIPT_BACKEND_SERVICE_URL}api/all-receipts`, {
         headers: { "Authorization": `Bearer ${localStorage.getItem('token')}` },
@@ -260,33 +323,204 @@ const AllReceipts: React.FC = () => {
         withCredentials: true,
       });
 
-      const allReceipts: ReceiptData[] = response.data.receipts || response.data || [];
-
-      const totals = allReceipts.reduce(
-        (acc, r) => {
-          acc.totalSales += parseFloat(r.grandTotal || '0') || 0;
-          acc.totalCash += parseFloat(r.cash || '0') || 0;
-          acc.count += 1;
-          return acc;
-        },
-        { totalSales: 0, totalCash: 0, count: 0 }
-      );
-
-      setAggregateTotals(totals);
-    } catch (error) {
-      console.error('Failed to fetch aggregate totals:', error);
-      toast.error('Failed to calculate totals');
+      const data = response.data.receipts || response.data;
+      setAllReceipts(Array.isArray(data) ? data : []);
+    } catch (error: any) {
+      if (error.response?.status === 404) {
+        // the backend answers 404 when there are no receipts yet: that is an empty list, not an error
+        setAllReceipts([]);
+      } else {
+        console.error(error);
+        toast.error('Failed to fetch receipts');
+      }
     } finally {
-      setTotalsLoading(false);
+      setLoading(false);
     }
   };
 
-  const handleShowTotals = () => {
-    setTotalsModalOpen(true);
-    fetchAggregateTotals();
+  useEffect(() => {
+    fetchReceipts();
+  }, []);
+
+  // NEW: looks up the daily seller (same endpoint the receipt loader uses) for dates not asked yet.
+  // Each date is fetched once and cached; requests go out a few at a time.
+  const loadSellers = async (dates: string[]) => {
+    const token = localStorage.getItem('token');
+    const missing = Array.from(new Set(dates)).filter((d) => d && !requestedDates.current.has(d));
+    if (missing.length === 0) return;
+    missing.forEach((d) => requestedDates.current.add(d));
+
+    const BATCH_SIZE = 6;
+    for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+      const batch = missing.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        batch.map(async (d) => {
+          try {
+            const res = await axios.get(`${import.meta.env.VITE_AUTH_SERVICE_URL}api/daily-seller/${d}`, {
+              headers: { "Authorization": `Bearer ${token}` },
+              withCredentials: true,
+            });
+            return [d, (res.data?.name as string) || null] as const;
+          } catch {
+            return [d, null] as const; // no seller on record for that day (or lookup failed)
+          }
+        })
+      );
+      setSellerByDate((prev) => {
+        const next = { ...prev };
+        results.forEach(([d, name]) => {
+          next[d] = name;
+        });
+        return next;
+      });
+    }
   };
 
-  const exportReceiptToPDF = (receipt: ReceiptData, profile: ProfileData | null, business: BusinessData | null) => {
+  // NEW: filtered list (receipt number + date range)
+  const filtersActive = searchTerm.trim() !== '' || dateFrom !== '' || dateTo !== '';
+
+  const filteredReceipts = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const from = dateFrom ? new Date(`${dateFrom}T00:00:00`) : null;
+    const to = dateTo ? new Date(`${dateTo}T23:59:59.999`) : null;
+
+    return allReceipts.filter((r) => {
+      if (term) {
+        const number = (r.receiptsNumber || '').toLowerCase();
+        const idTail = r._id.slice(-8).toLowerCase(); // older receipts without a number
+        if (!number.includes(term) && !idTail.includes(term)) return false;
+      }
+      if (from || to) {
+        const d = new Date(r.date || r.createdAt || '');
+        if (isNaN(d.getTime())) return false;
+        if (from && d < from) return false;
+        if (to && d > to) return false;
+      }
+      return true;
+    });
+  }, [allReceipts, searchTerm, dateFrom, dateTo]);
+
+  // NEW: paging in the browser
+  const totalPages = Math.max(1, Math.ceil(filteredReceipts.length / PAGE_SIZE));
+
+  const pageReceipts = useMemo(
+    () => filteredReceipts.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [filteredReceipts, currentPage]
+  );
+
+  // a new search or date range starts again from page 1
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, dateFrom, dateTo]);
+
+  // after a delete (or a filter) the current page may no longer exist
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
+
+  // NEW: look up the sellers for the receipts on screen
+  useEffect(() => {
+    loadSellers(pageReceipts.map(sellerDateKey));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageReceipts]);
+
+  // NEW: same order as the receipt loader: the day's seller, then the business name
+  const sellerFor = (r: ReceiptData): string =>
+    sellerByDate[sellerDateKey(r)] || r.seller || profileData?.nameOfBusiness || 'Unknown Seller';
+
+  // NEW: everything in the Sales Summary, worked out from the filtered receipts
+  const summary = useMemo(() => {
+    let totalSales = 0;
+    let totalReceived = 0;
+    const pendingDates = new Set<string>();
+
+    type Bucket = { count: number; amount: number };
+    const byMethod = new Map<string, Bucket>();
+    const bySeller = new Map<string, Bucket>();
+    const itemMap = new Map<string, { name: string; unit: string; qty: number; amount: number }>();
+
+    const bump = (map: Map<string, Bucket>, key: string, amount: number) => {
+      const cur = map.get(key) || { count: 0, amount: 0 };
+      cur.count += 1;
+      cur.amount += amount;
+      map.set(key, cur);
+    };
+
+    filteredReceipts.forEach((r) => {
+      const total = num(r.grandTotal);
+      totalSales += total;
+      totalReceived += num(r.cash);
+
+      bump(byMethod, (r.paymentMethod || '').trim() || 'Not recorded', total);
+
+      const dateKey = sellerDateKey(r);
+      const seller = sellerByDate[dateKey];
+      if (seller === undefined) {
+        pendingDates.add(dateKey);
+        bump(bySeller, 'Looking up seller…', total);
+      } else {
+        bump(bySeller, seller || 'No seller on record', total);
+      }
+
+      (r.inputs || []).forEach((item) => {
+        const name = (item.field3 || '').trim() || 'Unnamed item';
+        const rawUnit = (item.field4 || '').trim();
+        const unit = rawUnit.toLowerCase() === 'na' ? '' : rawUnit;
+        const key = `${name.toLowerCase()}|${unit.toLowerCase()}`;
+        const qty = num(item.field1);
+        const amount = qty * num(item.field2);
+        const cur = itemMap.get(key) || { name, unit, qty: 0, amount: 0 };
+        cur.qty += qty;
+        cur.amount += amount;
+        itemMap.set(key, cur);
+      });
+    });
+
+    const toRows = (map: Map<string, Bucket>): SummaryRow[] =>
+      Array.from(map.entries())
+        .map(([label, v]) => ({
+          label,
+          detail: `${v.count} receipt${v.count === 1 ? '' : 's'}`,
+          amount: v.amount,
+        }))
+        .sort((a, b) => b.amount - a.amount);
+
+    const itemRows: SummaryRow[] = Array.from(itemMap.values())
+      .map((v) => ({
+        label: v.name,
+        detail: `${fmtQty(v.qty)}${v.unit ? ` ${v.unit}` : ''}`,
+        amount: v.amount,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
+    return {
+      totalSales,
+      totalReceived,
+      bySeller: toRows(bySeller),
+      byMethod: toRows(byMethod),
+      items: itemRows,
+      pendingSellers: pendingDates.size,
+    };
+  }, [filteredReceipts, sellerByDate]);
+
+  const handleShowSummary = () => {
+    setSummaryOpen(true);
+    loadSellers(filteredReceipts.map(sellerDateKey));
+  };
+
+  const clearFilters = () => {
+    setSearchTerm('');
+    setDateFrom('');
+    setDateTo('');
+  };
+
+  // CHANGED: takes the seller name; the RefNo is the real receipt number
+  const exportReceiptToPDF = (
+    receipt: ReceiptData,
+    profile: ProfileData | null,
+    business: BusinessData | null,
+    sellerName: string
+  ) => {
     const doc = new jsPDF();
     
     // Company Header
@@ -354,9 +588,9 @@ const AllReceipts: React.FC = () => {
     
     // Security
     yPosition += 10;
-    doc.text(`RefNo: ${receipt.refNo || '123356'}`, 14, yPosition);
+    doc.text(`RefNo: ${receipt.receiptsNumber || receipt._id.slice(-8)}`, 14, yPosition);
     yPosition += 7;
-    doc.text(`Seller: ${receipt.seller || profile?.nameOfBusiness || 'Jb-1671'}`, 14, yPosition);
+    doc.text(`Seller: ${sellerName}`, 14, yPosition);
     
     // Footer
     yPosition += 15;
@@ -371,13 +605,13 @@ const AllReceipts: React.FC = () => {
   };
 
   const handlePrint = (index: number) => {
-    const receipt = receipts[index];
+    const receipt = pageReceipts[index]; // CHANGED: index is within the current page
     if (!receipt || !profileData || !businessData) {
       toast.error('Missing receipt or business data');
       return;
     }
     
-    exportReceiptToPDF(receipt, profileData, businessData);
+    exportReceiptToPDF(receipt, profileData, businessData, sellerFor(receipt));
     toast.success('PDF downloaded!');
   };
 
@@ -407,7 +641,7 @@ const AllReceipts: React.FC = () => {
         headers: { "Authorization": `Bearer ${localStorage.getItem('token')}` }
       });
       toast.success('Receipt deleted successfully!');
-      fetchReceipts(currentPage);
+      fetchReceipts();
       closeDeleteModal();
     } catch (error: any) {
       console.error(error);
@@ -456,8 +690,8 @@ const AllReceipts: React.FC = () => {
           <h2 className={styles.pageTitle}>Receipt Manager</h2>
           <div className={styles.statsCards}>
             <div className={styles.statCard}>
-              <span className={styles.statNumber}>{totalReceipts}</span>
-              <span className={styles.statLabel}>Total Receipts</span>
+              <span className={styles.statNumber}>{filteredReceipts.length}</span>
+              <span className={styles.statLabel}>{filtersActive ? 'Matching Receipts' : 'Total Receipts'}</span>
             </div>
             <div className={styles.statCard}>
               <span className={styles.statNumber}>{currentPage}</span>
@@ -473,14 +707,56 @@ const AllReceipts: React.FC = () => {
           <Link to="/receipt-template">
             <button className={styles.buttonRecent}>Recent Receipt</button>
           </Link>
-          <button className={styles.buttonTotals} onClick={handleShowTotals}>
+          <button className={styles.buttonTotals} onClick={handleShowSummary}>
             <FontAwesomeIcon icon={faCalculator} />
-            <span>Sales Totals</span>
+            <span>Sales Summary</span>
           </button>
         </div>
       </div>
 
-      {receipts.length === 0 ? (
+      {/* NEW: filters */}
+      {allReceipts.length > 0 && (
+        <div className={styles.filterBar}>
+          <label className={`${styles.filterField} ${styles.filterSearch}`}>
+            Receipt number
+            <input
+              type="text"
+              className={styles.filterInput}
+              placeholder="e.g. RC-1A2B3C4D"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              autoComplete="off"
+            />
+          </label>
+          <label className={styles.filterField}>
+            From
+            <input
+              type="date"
+              className={styles.filterInput}
+              value={dateFrom}
+              max={dateTo || undefined}
+              onChange={(e) => setDateFrom(e.target.value)}
+            />
+          </label>
+          <label className={styles.filterField}>
+            To
+            <input
+              type="date"
+              className={styles.filterInput}
+              value={dateTo}
+              min={dateFrom || undefined}
+              onChange={(e) => setDateTo(e.target.value)}
+            />
+          </label>
+          {filtersActive && (
+            <button type="button" className={styles.filterClear} onClick={clearFilters}>
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+
+      {allReceipts.length === 0 ? (
         <div className={styles.noDataContainer}>
           <div className={styles.noDataIcon}>📄</div>
           <h3>No receipts found</h3>
@@ -489,10 +765,17 @@ const AllReceipts: React.FC = () => {
             <button className={styles.createButton}>Create Your First Receipt</button>
           </Link>
         </div>
+      ) : filteredReceipts.length === 0 ? (
+        <div className={styles.noDataContainer}>
+          <div className={styles.noDataIcon}>🔍</div>
+          <h3>No receipts match your filters</h3>
+          <p>Try a different receipt number or date range.</p>
+          <button className={styles.createButton} onClick={clearFilters}>Clear filters</button>
+        </div>
       ) : (
         <>
           <div className={styles.receiptsGrid}>
-            {receipts.map((receipt, index) => (
+            {pageReceipts.map((receipt, index) => (
               <div key={receipt._id} className={styles.receiptCard}>
                 <div className={styles.cardPreview}>
                   <div 
@@ -561,8 +844,8 @@ const AllReceipts: React.FC = () => {
                     </div>
             
                     <div className={styles.security}>
-                      <h4>{receipt.refNo || 'RefNo.123356'}</h4>
-                      <h4>Seller: {receipt.seller || profileData?.nameOfBusiness || 'Jb-1671'}</h4>
+                      <h4>RefNo.{receipt.receiptsNumber || receipt._id.slice(-8)}</h4>
+                      <h4>Seller: {sellerFor(receipt)}</h4>
                     </div>
                     
                     <div className={styles.footer}>
@@ -573,7 +856,7 @@ const AllReceipts: React.FC = () => {
                 </div>
 
                 <div className={styles.cardInfo}>
-                  <h4 className={styles.cardTitle}>Receipt {receipt._id.slice(-8)}</h4>
+                  <h4 className={styles.cardTitle}>Receipt {receipt.receiptsNumber || receipt._id.slice(-8)}</h4>
                   <div className={styles.cardMeta}>
                     <span className={styles.cardSize}>{formatFileSize(receipt)}</span>
                     <span className={styles.cardDate}>{formatDate(receipt.createdAt || receipt.date)}</span>
@@ -656,12 +939,17 @@ const AllReceipts: React.FC = () => {
         isDeleting={!!deletingId}
       />
 
-      <TotalsModal
-        isOpen={totalsModalOpen}
-        onClose={() => setTotalsModalOpen(false)}
-        totalSales={aggregateTotals.totalSales}
-        totalCash={aggregateTotals.totalCash}
-        totalReceipts={totalsLoading ? totalReceipts : aggregateTotals.count}
+      <SummaryModal
+        isOpen={summaryOpen}
+        onClose={() => setSummaryOpen(false)}
+        receiptCount={filteredReceipts.length}
+        totalSales={summary.totalSales}
+        totalReceived={summary.totalReceived}
+        bySeller={summary.bySeller}
+        byMethod={summary.byMethod}
+        items={summary.items}
+        pendingSellers={summary.pendingSellers}
+        filtersActive={filtersActive}
       />
     </div>
   );

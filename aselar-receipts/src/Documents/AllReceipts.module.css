@@ -20,7 +20,7 @@
 }
 
 .pageTitle {
-  color: #0D6EFD;
+  color: #0d6efd;
   font-size: 2.25rem;
   font-weight: 700;
   margin: 0;
@@ -69,7 +69,7 @@
 
 .buttonReceipt,
 .buttonRecent {
-  background: #0D6EFD;
+  background: #0d6efd;
   border: none;
   color: white;
   padding: 0.75rem 1.5rem;
@@ -365,8 +365,12 @@
 }
 
 @keyframes spin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
 }
 
 /* Pagination Styles */
@@ -521,7 +525,7 @@
 }
 
 .createButton {
-  background: #0D6EFD;
+  background: #0d6efd;
   border: none;
   color: white;
   padding: 1rem 2rem;
@@ -572,7 +576,7 @@
 
 /* Receipt content (inside fixed-height scrollable preview) */
 .wrapper {
-  font-family: 'Courier New', monospace;
+  font-family: "Courier New", monospace;
   font-size: 12px;
   line-height: 1.4;
   color: #333;
@@ -830,5 +834,107 @@
   .totalsPanel {
     flex-direction: column;
     gap: 1rem;
+  }
+}
+/* Filters */
+.filterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  margin: 0 0 16px;
+}
+
+.filterField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.filterSearch {
+  flex: 1 1 240px;
+}
+
+.filterInput {
+  box-sizing: border-box;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 0.9rem;
+}
+
+.filterClear {
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Sales summary modal */
+.modalWide {
+  width: 95%;
+  max-width: 680px;
+}
+
+.summaryBody {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.summarySection {
+  margin-top: 18px;
+}
+
+.summaryTitle {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.summaryTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.summaryTable th,
+.summaryTable td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+}
+
+.summaryTable .numCell {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.summaryNote {
+  margin: 10px 0 0;
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+.summaryEmpty {
+  margin: 0;
+  font-size: 0.85rem;
+  opacity: 0.7;
+}
+
+@media (max-width: 480px) {
+  .filterField {
+    flex: 1 1 140px;
+  }
+  .filterClear {
+    flex: 1 1 100%;
   }
 }

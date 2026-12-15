@@ -35,7 +35,10 @@ const SMSUpload = async (req, res) => {
       subtotal,     // ← Already present
       date,         // ← Changed from 'createdAt'
       companyInfo,  // ← Already present
-      sellerName    // NEW: daily seller shown as "Served by" on the PDF
+      sellerName,   // NEW: daily seller shown as "Served by" on the PDF
+      receiptType,    // NEW: 'product' | 'service' (missing on old receipts)
+      vatEnabled,     // NEW: false = no VAT on this receipt (missing on old receipts)
+      paymentMethod   // NEW: Cash, Swiped... (missing on old receipts)
     } = req.body;
     
     const authenticatedUser = req.user;
@@ -61,6 +64,11 @@ const SMSUpload = async (req, res) => {
       });
     }
 
+    // NEW: wording for the message below
+    const isService = receiptType === 'service';
+    const showVat = vatEnabled !== false;
+    const itemsLabel = isService ? 'Services' : 'Items';
+
     const receiptsData = {
       receiptsNumber,
       countryCode, // ← added
@@ -75,6 +83,9 @@ const SMSUpload = async (req, res) => {
       htmlContent,
       date,  // ← Use for PDF date
       sellerName,  // NEW
+      receiptType,   // NEW
+      vatEnabled,    // NEW
+      paymentMethod, // NEW
       change,
       companyInfo: {  // ← Keep formatting
         name: companyInfo?.nameOfBusiness || '',
@@ -123,14 +134,14 @@ const SMSUpload = async (req, res) => {
     const inputsFormatted = formatInputsForSMS(inputs);
     let smsMessage = `Hello! Receipt #${receiptsNumber} ready.
 
- Items:
+ ${itemsLabel}:
 ${inputsFormatted}
 
  Sub-total: BWP ${subtotal.toFixed(2)}
 ${discountValue > 0 ? `Discount: -BWP ${discountValue.toFixed(2)} (${discountName || 'General'})` : ''}
- VAT: BWP ${vatAmount.toFixed(2)}
+${showVat ? ` VAT: BWP ${vatAmount.toFixed(2)}` : ''}
  Grand Total: BWP ${grandTotal.toFixed(2)}
- Paid: BWP ${cash.toFixed(2)}
+ Paid: BWP ${cash.toFixed(2)}${paymentMethod ? ` (${paymentMethod})` : ''}
  Change: BWP ${change.toFixed(2)}
 
  Download: ${uploadResultWithQR.publicUrl}
@@ -200,7 +211,10 @@ const generateQR = async (req, res) => {
       date,  // ← Changed
       companyInfo,
       change,
-      sellerName  // NEW
+      sellerName,  // NEW
+      receiptType,    // NEW
+      vatEnabled,     // NEW
+      paymentMethod   // NEW
     } = req.body;
     
     const authenticatedUser = req.user;
@@ -242,6 +256,9 @@ const generateQR = async (req, res) => {
       htmlContent,
       date,
       sellerName,  // NEW
+      receiptType,   // NEW
+      vatEnabled,    // NEW
+      paymentMethod, // NEW
       change,
       companyInfo: {  // ← Keep formatting
         name: companyInfo?.nameOfBusiness || '',
@@ -317,7 +334,10 @@ const WhatsAppUpload = async (req, res) => {
       date,
       companyInfo,
       htmlContent,
-      sellerName  // NEW
+      sellerName,  // NEW
+      receiptType,    // NEW
+      vatEnabled,     // NEW
+      paymentMethod   // NEW
     } = req.body;
 
     const authenticatedUser = req.user;
@@ -337,6 +357,11 @@ const WhatsAppUpload = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Inputs must be an array' });
     }
 
+    // NEW: wording for the message below
+    const isService = receiptType === 'service';
+    const showVat = vatEnabled !== false;
+    const itemsLabel = isService ? 'Services' : 'Items';
+
     // Prepare data for PDF generation (same as SMS)
     const receiptsData = {
       receiptsNumber,
@@ -351,6 +376,9 @@ const WhatsAppUpload = async (req, res) => {
       htmlContent,
       date,
       sellerName,  // NEW
+      receiptType,   // NEW
+      vatEnabled,    // NEW
+      paymentMethod, // NEW
       change,
       companyInfo: {
         name: companyInfo?.nameOfBusiness || '',
@@ -391,12 +419,12 @@ const WhatsAppUpload = async (req, res) => {
     const inputsFormatted = formatInputsForSMS(inputs);
 
     const messageBody = `Hello! Receipt #${receiptsNumber} is ready.\n\n` +
-      `Items:\n${inputsFormatted}\n\n` +
+      `${itemsLabel}:\n${inputsFormatted}\n\n` +
       `Sub-total: BWP ${subtotal.toFixed(2)}\n` +
       `${discountValue > 0 ? `Discount: -BWP ${discountValue.toFixed(2)}\n` : ''}` +
-      `VAT: BWP ${vatAmount.toFixed(2)}\n` +
+      `${showVat ? `VAT: BWP ${vatAmount.toFixed(2)}\n` : ''}` +
       `Grand Total: BWP ${grandTotal.toFixed(2)}\n` +
-      `Paid: BWP ${cash.toFixed(2)}\n` +
+      `Paid: BWP ${cash.toFixed(2)}${paymentMethod ? ` (${paymentMethod})` : ''}\n` +
       `Change: BWP ${change.toFixed(2)}\n\n` +
       `Thank you for your business!`;
 
@@ -504,7 +532,10 @@ const EmailUpload = async (req, res) => {
       date,
       companyInfo,
       htmlContent,
-      sellerName  // NEW
+      sellerName,  // NEW
+      receiptType,    // NEW
+      vatEnabled,     // NEW
+      paymentMethod   // NEW
     } = req.body;
 
     const authenticatedUser = req.user;
@@ -524,6 +555,12 @@ const EmailUpload = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Inputs must be an array' });
     }
 
+    // NEW: wording for the email below
+    const isService = receiptType === 'service';
+    const showVat = vatEnabled !== false;
+    const itemsLabel = isService ? 'Services' : 'Items';
+    const receiptWord = isService ? 'Service Receipt' : 'Receipt';
+
     // Prepare receipts data for PDF
     const receiptsData = {
       receiptsNumber,
@@ -538,6 +575,9 @@ const EmailUpload = async (req, res) => {
       htmlContent,
       date,
       sellerName,  // NEW
+      receiptType,   // NEW
+      vatEnabled,    // NEW
+      paymentMethod, // NEW
       change,
       companyInfo: {
         name: companyInfo?.nameOfBusiness || '',
@@ -582,18 +622,18 @@ const EmailUpload = async (req, res) => {
 
     const emailBody = `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-        <h2 style="color: #1e3a8a;">Receipt #${receiptsNumber}</h2>
+        <h2 style="color: #1e3a8a;">${receiptWord} #${receiptsNumber}</h2>
         <p>Hello,</p>
         <p>Thank you for your purchase. Here is your receipt:</p>
         
-        <strong>Items:</strong><br>
+        <strong>${itemsLabel}:</strong><br>
         <pre style="background:#f8f9fa; padding:12px; border-radius:6px;">${inputsFormatted}</pre><br>
         
         Sub-total: <strong>BWP ${subtotal.toFixed(2)}</strong><br>
         ${discountValue > 0 ? `Discount: <strong>-BWP ${discountValue.toFixed(2)}</strong> (${discountName || 'General'})<br>` : ''}
-        VAT: <strong>BWP ${vatAmount.toFixed(2)}</strong><br>
+        ${showVat ? `VAT: <strong>BWP ${vatAmount.toFixed(2)}</strong><br>` : ''}
         <h3>Grand Total: BWP ${grandTotal.toFixed(2)}</h3>
-        Paid: BWP ${cash.toFixed(2)}<br>
+        Paid: BWP ${cash.toFixed(2)}${paymentMethod ? ` (${paymentMethod})` : ''}<br>
         Change: BWP ${change.toFixed(2)}<br><br>
         
         <p>
@@ -612,7 +652,7 @@ const EmailUpload = async (req, res) => {
     await sendEmail({
       to: email,                                // ← customer's email (required)
       cc: companyInfo?.emailBusiness || null,   // ← business gets a copy
-      subject: `Receipt #${receiptsNumber} - ${companyInfo?.nameOfBusiness || 'Your Business'}`,
+      subject: `${receiptWord} #${receiptsNumber} - ${companyInfo?.nameOfBusiness || 'Your Business'}`,
       html: emailBody,
       attachments: [{
         filename: filename,

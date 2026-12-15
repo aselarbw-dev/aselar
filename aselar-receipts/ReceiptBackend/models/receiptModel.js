@@ -16,7 +16,7 @@ const ReceiptSchema = new mongoose.Schema({
     },
     // NEW: false = no VAT charged on this receipt (old receipts default to true, as before)
     vatEnabled: { type: Boolean, default: true },
-
+paymentMethod: { type: String, default: "", trim: true, maxlength: 30 },
     // Updated fields for VAT calculation
     subtotal: { type: Number, required: true },    // Total before VAT
     vatAmount: { type: Number, required: true },  // 14% of subtotal (0 when vatEnabled is false)

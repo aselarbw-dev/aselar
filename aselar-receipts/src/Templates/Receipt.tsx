@@ -31,6 +31,7 @@ interface ReceiptData {
   discountType?: string;
   receiptType?: 'product' | 'service'; // NEW: missing on old receipts = product
   vatEnabled?: boolean; // NEW: missing on old receipts = VAT was charged
+    paymentMethod?: string; // NEW: how the customer paid; missing on old receipts
   change: string;
   cash: string;
   date?: string;
@@ -262,6 +263,7 @@ const Receipt: React.FC = () => {
         subtotal: displaySubtotal,
         vatAmount: displayVat,
         grandTotal: displayGrandTotal,
+                sellerName: getSellerName(),
         ...(hasDiscount && {
           discountName: receipt.discountName,
           discountValue: receipt.discountValue,
@@ -269,6 +271,9 @@ const Receipt: React.FC = () => {
         }),
         cash: receipt?.cash,
         change: receipt?.change,
+        receiptType: receipt?.receiptType, // NEW
+          vatEnabled: receipt?.vatEnabled,   // NEW
+          paymentMethod: receipt?.paymentMethod, // NEW
         date: receipt?.date || receipt?.createdAt,
         htmlContent,
         companyInfo: {
@@ -400,10 +405,18 @@ const Receipt: React.FC = () => {
             <div className={styles.totalAmount}>BWP {displayGrandTotal.toFixed(2)}</div>
           </div>
   
-          <div className={styles.cashPaid}>
+                   <div className={styles.cashPaid}>
             <h4>Paid-P</h4>
             <div className={styles.paidAmount}>BWP {parseFloat(receipt.cash || '0').toFixed(2)}</div>
           </div>
+
+          {/* NEW: how the customer paid (hidden on old receipts that have no method) */}
+          {receipt.paymentMethod && (
+            <div className={styles.cashPaid}>
+              <h4>Paid by</h4>
+              <div className={styles.paidAmount}>{receipt.paymentMethod}</div>
+            </div>
+          )}
   
           <div className={styles.balance}>
             <h4>Balance-P</h4>
@@ -451,6 +464,9 @@ const Receipt: React.FC = () => {
           grandTotal: displayGrandTotal,
           cash: receipt?.cash,
           change: receipt?.change,
+          receiptType: receipt?.receiptType, // NEW
+          vatEnabled: receipt?.vatEnabled,   // NEW
+          paymentMethod: receipt?.paymentMethod, // NEW
           date: receipt?.date || receipt?.createdAt,
           htmlContent,
           companyInfo: {
@@ -514,6 +530,9 @@ const Receipt: React.FC = () => {
           change: receipt?.change,
           date: receipt?.date || receipt?.createdAt,
           htmlContent,
+          receiptType: receipt?.receiptType,
+          vatEnabled: receipt?.vatEnabled,
+          paymentMethod: receipt?.paymentMethod,
           companyInfo: {
             nameOfBusiness: profileData?.nameOfBusiness,
             place: businessData?.place,
@@ -564,6 +583,9 @@ const handleEmailModalSubmit = async (customerEmail: string) => {
           discountName: receipt?.discountName,
           discountType: receipt?.discountType,
           cash: receipt?.cash,
+          receiptType: receipt?.receiptType, // NEW
+          vatEnabled: receipt?.vatEnabled,   // NEW
+          paymentMethod: receipt?.paymentMethod, // NEW
           change: receipt?.change,
           date: receipt?.date || receipt?.createdAt,
                     htmlContent,
@@ -691,10 +713,18 @@ const handleEmailModalSubmit = async (customerEmail: string) => {
             <div className={styles.totalAmount}>BWP {displayGrandTotal.toFixed(2)}</div>
           </div>
   
-          <div className={styles.cashPaid}>
+                   <div className={styles.cashPaid}>
             <h4>Paid-P</h4>
             <div className={styles.paidAmount}>BWP {parseFloat(receipt.cash || '0').toFixed(2)}</div>
           </div>
+
+          {/* NEW: how the customer paid (hidden on old receipts that have no method) */}
+          {receipt.paymentMethod && (
+            <div className={styles.cashPaid}>
+              <h4>Paid by</h4>
+              <div className={styles.paidAmount}>{receipt.paymentMethod}</div>
+            </div>
+          )}
   
           <div className={styles.balance}>
             <h4>Balance-P</h4>

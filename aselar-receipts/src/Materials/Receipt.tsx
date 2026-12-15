@@ -8,6 +8,7 @@ import { formatNumber } from "../Helperfunctions/formatNumbers";
 import { useNavigate, Link } from "react-router-dom";
 import Spinner from "../Spinners/Spinner";
 import NumericInput from "../utility/NumericInput";
+import QuickPaymentModal from "../Payment/QuickPaymentModal"; // NEW
 
 const VAT_RATE = 0.14; // 14% VAT in Botswana
 
@@ -108,6 +109,9 @@ const Receipt: React.FC = () => {
   const [vatEnabled, setVatEnabled] = useState<boolean>(
     () => localStorage.getItem('vatEnabled') !== 'false'
   );
+  // NEW: how the customer paid (Cash, Swiped...). Required before the receipt can be composed.
+  const [paymentMethod, setPaymentMethod] = useState<string>('');
+  const [showPaymentModal, setShowPaymentModal] = useState<boolean>(false);
   
   const navigate = useNavigate();
 {/*  const showSendersNumber = () => {
@@ -131,6 +135,13 @@ const Receipt: React.FC = () => {
     setVatEnabled(checked);
     setIsSaved(false);
     localStorage.setItem('vatEnabled', String(checked));
+  };
+
+  // NEW: payment method picked in the modal
+  const handlePaymentSelect = (method: string) => {
+    setPaymentMethod(method);
+    setShowPaymentModal(false);
+    setIsSaved(false);
   };
  
   const handleAddInputs = () => {
@@ -203,9 +214,12 @@ const Receipt: React.FC = () => {
     const savedDiscount = localStorage.getItem('discount');
     // NEW: a saved draft remembers whether it was a products or a services receipt
     const savedType = localStorage.getItem('quickReceiptType');
+    // NEW: ...and how the customer paid
+    const savedPayment = localStorage.getItem('quickReceiptPayment');
 
     if (savedInputs) setInputs(JSON.parse(savedInputs));
     if (savedInputs && savedType) setIsService(savedType === 'service');
+    if (savedInputs && savedPayment) setPaymentMethod(savedPayment);
     if (savedTotal) setSubtotal(JSON.parse(savedTotal));
     if (savedSubtraction) setSubtraction(JSON.parse(savedSubtraction));
     if (savedDiscount) setDiscount(JSON.parse(savedDiscount));
@@ -219,12 +233,20 @@ const Receipt: React.FC = () => {
     localStorage.setItem('subtraction', JSON.stringify(subtraction));
     localStorage.setItem('discount', JSON.stringify(discount));
     localStorage.setItem('quickReceiptType', isService ? 'service' : 'product'); // NEW
+    localStorage.setItem('quickReceiptPayment', paymentMethod); // NEW
     setIsSaved(true);
   };
 
   const submitData = async () => {
     if (inputs.length === 0) {
       toast.error("You cannot submit a receipt without entries.");
+      return;
+    }
+
+    // NEW: a payment method must be chosen before the receipt can go through
+    if (!paymentMethod) {
+      toast.warning('Tap Payment and choose how the customer paid before composing the receipt.');
+      setShowPaymentModal(true);
       return;
     }
 
@@ -252,6 +274,7 @@ const Receipt: React.FC = () => {
         change: finalChange,
         receiptType: isService ? 'service' : 'product', // NEW
         vatEnabled, // NEW
+        paymentMethod, // NEW
         ...(discount.value > 0 && {
           discountName: discount.name,
           discountValue: discount.value,
@@ -282,6 +305,7 @@ setSubtotal(0);
 setVatAmount(0);
 setTotalAfterVat(0);
 setDiscount({ name: '', value: 0, isPercentage: false });
+setPaymentMethod(''); // NEW
 setShow(false);
 
 // Only clear this component's own draft data — NOT the whole localStorage,
@@ -293,6 +317,7 @@ localStorage.removeItem('totalAfterVat');
 localStorage.removeItem('subtraction');
 localStorage.removeItem('discount');
 localStorage.removeItem('quickReceiptType'); // NEW
+localStorage.removeItem('quickReceiptPayment'); // NEW
 
 navigate("/receipt-template");
     } catch (error) {
@@ -492,6 +517,15 @@ navigate("/receipt-template");
             >
               Discounts
             </button>
+
+            {/* NEW: how did the customer pay? Red outline reminds the cashier until one is chosen. */}
+            <button
+              className={receipts.sms}
+              style={!paymentMethod && inputs.length > 0 ? { outline: '2px solid #dc2626' } : undefined}
+              onClick={() => setShowPaymentModal(true)}
+            >
+              {paymentMethod ? `Payment: ${paymentMethod}` : 'Payment'}
+            </button>
            
             <button className={receipts.addCell} onClick={handleAddInputs}>
               <FaPlus/>  
@@ -527,6 +561,15 @@ navigate("/receipt-template");
           discount={discount}
           setDiscount={setDiscount}
           setShowDiscountPopup={setShowDiscountPopup}
+        />
+      )}
+
+      {/* NEW */}
+      {showPaymentModal && (
+        <QuickPaymentModal
+          selected={paymentMethod}
+          onSelect={handlePaymentSelect}
+          onClose={() => setShowPaymentModal(false)}
         />
       )}
     </div>

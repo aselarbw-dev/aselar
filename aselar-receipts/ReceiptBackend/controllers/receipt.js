@@ -13,8 +13,9 @@ const receipt = asyncHandler(async (req, res) => {
     discountName = "",
     discountValue = 0,
     discountType = "fixed",
-    receiptType = "product", // NEW: 'product' | 'service'
-    vatEnabled = true        // NEW: false = no VAT on this receipt
+        receiptType = "product", // NEW: 'product' | 'service'
+    vatEnabled = true,       // NEW: false = no VAT on this receipt
+    paymentMethod = ""       // NEW: Cash, Swiped, Orange Money...
   } = req.body;
 
   try {

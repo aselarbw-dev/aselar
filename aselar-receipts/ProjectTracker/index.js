@@ -14,6 +14,8 @@
 //    DEFAULT_COUNTRY_CODE=267
 //    MEMBER_JWT_EXPIRES_IN=1d
 //    MAX_CONCURRENT_PROJECTS=5
+//    STORAGE_DRIVER=local     (local for testing, s3 once the AWS keys are in)
+//    REPORT_MIN_PHOTOS=1      (photos required per daily report)
 //
 // PORT: 5016 is just the default here (Invoice runs on 5004, Taxation on
 // 5015). Check that no other Aselar service already uses it, and change the
@@ -34,6 +36,8 @@ const PORT = process.env.PORT || 5016;
 app.set('trust proxy', 1);
 const memberAuthRoutes = require('./routes/memeberAuthRoutes');
 const projectRoutes = require('./routes/projectRoutes');
+const reportRoutes = require('./routes/reportRoutes');
+const { localFileHandler } = require('./services/storage');
 // ---------------------------------------------------------------------------
 // CORS: only the frontends you list are allowed to call this service
 // ---------------------------------------------------------------------------
@@ -76,7 +80,10 @@ app.get('/health', (req, res) => {
 // ---------------------------------------------------------------------------
 app.use('/api/project-members', memberAuthRoutes);
 app.use('/api/projects', projectRoutes);
-// Next: daily reports, expenses, report links
+app.use('/api/projects/:projectId/reports', reportRoutes);
+// Signed photo links when STORAGE_DRIVER=local (does nothing on the s3 driver)
+app.get('/api/files/local', localFileHandler);
+// Next: expenses, report links, audit report
 
 // ---------------------------------------------------------------------------
 // 404 and error handling

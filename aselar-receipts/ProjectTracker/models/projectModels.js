@@ -22,6 +22,8 @@
 //    phone + PIN login (hash only, never the PIN itself).
 //  - Constants for the "max concurrent projects" rule (enforced in the
 //    project controller, not in the schema).
+//  - Expense: can be recorded (and voided) by the owner as well as by a
+//    project member; the void also records who did it.
 //
 // DEPENDENCY: npm install bcryptjs
 
@@ -191,22 +193,22 @@ const phaseSchema = new Schema(
 phaseSchema.index({ project: 1, order: 1 });
 phaseSchema.index({ business: 1, endDate: 1 }); // "phases due this month"
 
-phaseSchema.pre('validate', function (next) {
+// Hooks below take no `next` and just return. That works on every Mongoose
+// version (Mongoose 9 removed next() in hooks).
+phaseSchema.pre('validate', function () {
   if (this.budgetLines && this.budgetLines.length > 0) {
     this.budget = this.budgetLines.reduce((sum, l) => sum + (l.amount || 0), 0);
   }
   if (this.startDate && this.endDate && this.endDate < this.startDate) {
     this.invalidate('endDate', 'Phase target date cannot be before its start date');
   }
-  next();
 });
 
-phaseSchema.pre('save', function (next) {
+phaseSchema.pre('save', function () {
   if (this.isModified('status')) {
     if (this.status === 'completed' && !this.completedAt) this.completedAt = new Date();
     if (this.status !== 'completed') this.completedAt = undefined;
   }
-  next();
 });
 
 // ---------------------------------------------------------------------------
@@ -241,12 +243,11 @@ const taskSchema = new Schema(
 );
 taskSchema.index({ project: 1, phase: 1 });
 
-taskSchema.pre('save', function (next) {
+taskSchema.pre('save', function () {
   if (this.isModified('status')) {
     if (this.status === 'done' && !this.completedAt) this.completedAt = new Date();
     if (this.status !== 'done') this.completedAt = undefined;
   }
-  next();
 });
 
 // ---------------------------------------------------------------------------
@@ -426,7 +427,9 @@ const expenseSchema = new Schema(
     amount: thebe({ required: true, immutable: true }),
     expenseDate: { type: Date, required: true, immutable: true },
 
-    recordedBy: { type: Schema.Types.ObjectId, ref: 'ProjectMember', required: true, immutable: true },
+    // Who recorded it: a project member, OR the owner (an Aselar account holder)
+    recordedBy: { type: Schema.Types.ObjectId, ref: 'ProjectMember', immutable: true },
+    recordedByUser: { type: Schema.Types.ObjectId, ref: 'User', immutable: true },
     recordedByName: { type: String, required: true, immutable: true },
 
     receiptPhoto: {
@@ -440,11 +443,21 @@ const expenseSchema = new Schema(
     status: { type: String, enum: ['recorded', 'voided'], default: 'recorded', index: true },
     voidedAt: { type: Date },
     voidedBy: { type: Schema.Types.ObjectId, ref: 'ProjectMember' },
+    voidedByUser: { type: Schema.Types.ObjectId, ref: 'User' },
+    voidedByName: { type: String, trim: true, maxlength: 120 },
     voidReason: { type: String, trim: true, maxlength: 300 },
   },
   { timestamps: true }
 );
 expenseSchema.index({ project: 1, phase: 1, status: 1 });
+expenseSchema.index({ project: 1, expenseDate: -1 });
+
+// Exactly one kind of recorder is required
+expenseSchema.pre('validate', function () {
+  if (!this.recordedBy && !this.recordedByUser) {
+    this.invalidate('recordedBy', 'An expense must be recorded by a project member or the owner');
+  }
+});
 
 ['deleteOne', 'deleteMany', 'findOneAndDelete'].forEach((op) => {
   expenseSchema.pre(op, function () {

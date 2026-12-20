@@ -34,9 +34,10 @@ const PORT = process.env.PORT || 5016;
 
 // Render sits behind a proxy. Needed so the login rate limit sees the real IP.
 app.set('trust proxy', 1);
-const memberAuthRoutes = require('./routes/memeberAuthRoutes');
+const memberAuthRoutes = require('./routes/memberAuthRoutes');
 const projectRoutes = require('./routes/projectRoutes');
 const reportRoutes = require('./routes/reportRoutes');
+const expenseRoutes = require('./routes/expenseRoutes');
 const { localFileHandler } = require('./services/storage');
 // ---------------------------------------------------------------------------
 // CORS: only the frontends you list are allowed to call this service
@@ -81,9 +82,10 @@ app.get('/health', (req, res) => {
 app.use('/api/project-members', memberAuthRoutes);
 app.use('/api/projects', projectRoutes);
 app.use('/api/projects/:projectId/reports', reportRoutes);
+app.use('/api/projects/:projectId/expenses', expenseRoutes);
 // Signed photo links when STORAGE_DRIVER=local (does nothing on the s3 driver)
 app.get('/api/files/local', localFileHandler);
-// Next: expenses, report links, audit report
+// Next: report links, audit report
 
 // ---------------------------------------------------------------------------
 // 404 and error handling

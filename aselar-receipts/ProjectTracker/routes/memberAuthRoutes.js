@@ -7,7 +7,9 @@
 // DEPENDENCY: npm install express-rate-limit
 
 const express = require('express');
-const rateLimit = require('express-rate-limit');
+// Works with old and new versions of express-rate-limit
+const rateLimitModule = require('express-rate-limit');
+const rateLimit = rateLimitModule.rateLimit || rateLimitModule;
 const {
   protectOwner,
   protectMember,
@@ -20,7 +22,7 @@ const {
   changePin,
   getMe,
   switchProject,
-} = require('../controllers/memeberAuthController');
+} = require('../controllers/memberAuthController');
 
 const router = express.Router();
 

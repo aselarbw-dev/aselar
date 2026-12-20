@@ -17,6 +17,8 @@
 //     hash of the stored copy. Reports are never edited. A mistake is fixed by
 //     an amendment (a new report that points at the original, with a reason).
 //   - One original report per member per project per day.
+//   - The report, the task progress it changes and the phase status are saved
+//     in ONE database transaction: all of it or none of it.
 //   - Task progress only goes up through normal reports. Lowering it needs an
 //     amendment. Foremen and workers can only report on tasks assigned to them.
 //
@@ -72,6 +74,26 @@ const wrap = (label, fn) => async (req, res) => {
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 const todayLocal = () => new Date().toLocaleDateString('en-CA', { timeZone: APP_TIMEZONE }); // YYYY-MM-DD
 const canSeeAllReports = (req) => !!req.user || ['manager', 'accountant'].includes(req.member.role);
+
+// Runs `work(session)` as one all-or-nothing database transaction. If the
+// database is a standalone server without transaction support (some local
+// setups), it falls back to running the same steps without a transaction.
+async function runAtomically(work) {
+  let session = null;
+  try {
+    session = await mongoose.startSession();
+    await session.withTransaction(async () => {
+      await work(session);
+    });
+  } catch (err) {
+    const noTransactions = err && (err.code === 20 || /replica set|Transaction numbers/i.test(err.message || ''));
+    if (!noTransactions) throw err;
+    console.warn('Transactions are not supported by this database. Saving without one (dev only).');
+    await work(null);
+  } finally {
+    if (session) await session.endSession();
+  }
+}
 
 function textField(value, label, { required = false, max = 200 } = {}) {
   if (value === undefined || value === null) {
@@ -288,28 +310,71 @@ exports.submitReport = wrap('submitReport', async (req, res) => {
     });
   }
 
-  // --- Save the report ---
+  // --- Save everything or nothing ---
   const phaseIds = [...new Set(tasks.map((t) => String(t.phase)))];
+  const payload = {
+    business: req.business,
+    project: project._id,
+    phase: phaseIds.length === 1 ? phaseIds[0] : undefined,
+    author: member._id,
+    authorName: member.name,
+    reportDate,
+    submittedAt: receivedAt,
+    workSummary,
+    issues,
+    workersOnSite,
+    taskUpdates: updates.map((u) => ({ task: u.taskId, progress: u.progress, note: u.note })),
+    photos,
+    isAmendment,
+    amends: original ? original._id : undefined,
+    amendReason,
+  };
+
   let report;
   try {
-    report = await DailyReport.create({
-      business: req.business,
-      project: project._id,
-      phase: phaseIds.length === 1 ? phaseIds[0] : undefined,
-      author: member._id,
-      authorName: member.name,
-      reportDate,
-      submittedAt: receivedAt,
-      workSummary,
-      issues,
-      workersOnSite,
-      taskUpdates: updates.map((u) => ({ task: u.taskId, progress: u.progress, note: u.note })),
-      photos,
-      isAmendment,
-      amends: original ? original._id : undefined,
-      amendReason,
+    await runAtomically(async (session) => {
+      const opts = session ? { session } : {};
+      const [created] = await DailyReport.create([payload], opts);
+      report = created;
+
+      for (const u of updates) {
+        const task = taskById.get(u.taskId);
+
+        // New status from the new progress
+        let status = task.status;
+        if (u.progress >= 100) status = 'done';
+        else if (task.status === 'done') status = 'in_progress'; // an amendment lowered it
+        else if (u.progress > 0 && ['not_started', 'blocked'].includes(task.status)) status = 'in_progress';
+
+        const set = { progress: u.progress };
+        const update = { $set: set };
+        if (status !== task.status) set.status = status;
+        if (status === 'done' && task.status !== 'done') set.completedAt = receivedAt;
+        if (status !== 'done' && task.status === 'done') update.$unset = { completedAt: '' };
+
+        // A normal report may only move progress forward. The filter makes this
+        // safe even if two reports arrive at the same moment.
+        const filter = { _id: task._id, project: project._id, business: req.business };
+        if (!isAmendment) filter.progress = { $lte: u.progress };
+
+        const result = await Task.updateOne(filter, update, opts);
+        if (result.matchedCount === 0) {
+          throw new HttpError(409, '"' + task.title + '" was updated by someone else while you were reporting. Refresh and try again.');
+        }
+      }
+
+      if (phaseIds.length) {
+        await Phase.updateMany(
+          { _id: { $in: phaseIds }, business: req.business, status: 'not_started' },
+          { $set: { status: 'in_progress' } },
+          opts
+        );
+      }
     });
   } catch (err) {
+    // The photos are already in storage but no report points at them.
+    // Harmless (private, unreferenced), but logged so they can be cleaned up.
+    console.error('ORPHANED_PHOTOS (no report was saved):', JSON.stringify(photos.map((p) => p.storageKey)));
     // Two taps at the same moment: the unique index stops the second one
     if (err && err.code === 11000) {
       throw new HttpError(409, 'You already filed a report today. To correct it, submit an amendment.');
@@ -317,29 +382,7 @@ exports.submitReport = wrap('submitReport', async (req, res) => {
     throw err;
   }
 
-  // --- Apply task progress (the report is already safely saved) ---
-  let taskProgressApplied = true;
-  try {
-    for (const u of updates) {
-      const task = taskById.get(u.taskId);
-      task.progress = u.progress;
-      if (u.progress >= 100) task.status = 'done';
-      else if (task.status === 'done') task.status = 'in_progress'; // an amendment lowered it
-      else if (u.progress > 0 && ['not_started', 'blocked'].includes(task.status)) task.status = 'in_progress';
-      await task.save(); // the model sets/clears completedAt
-    }
-    if (phaseIds.length) {
-      await Phase.updateMany({ _id: { $in: phaseIds }, business: req.business, status: 'not_started' }, { $set: { status: 'in_progress' } });
-    }
-  } catch (err) {
-    taskProgressApplied = false;
-    console.error('Report saved but task progress update failed:', err && err.message);
-  }
-
-  res.status(201).json({
-    report: await shapeReport(report, { withPhotoUrls: true }),
-    taskProgressApplied,
-  });
+  res.status(201).json({ report: await shapeReport(report, { withPhotoUrls: true }) });
 });
 
 // ===========================================================================

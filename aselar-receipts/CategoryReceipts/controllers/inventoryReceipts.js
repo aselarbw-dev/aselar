@@ -1,5 +1,5 @@
 const {mongoose,connectDB} = require('../../Shared/config');
-
+const { graceEndFor } = require('../../Shared/laybuyGrace');
 // NEW: payment methods accepted for sales, lay-buy deposits and installments
 // (matches the POS payment modal, minus 'Lay-buy' itself). Pay2Cell and Ewallet added.
 const LAYBUY_PAYMENT_METHODS = ['Cash', 'Swiped', 'Orange Money', 'MyZaka', 'Pay2Cell', 'Ewallet', 'Other'];
@@ -168,6 +168,8 @@ const { items, subtotal, vat, discount,vatEnabled, discountedBy, total, cashPaid
     const processedItems = items.map(item => ({
       name: item.name,
       quantity: item.quantity,
+      itemId: String(item.itemId || ''),
+categoryId: String(item.categoryId || ''),
       price: item.price,
       discount: item.discount || 0,
       // NEW: only keep the seller name when this item actually has a discount
@@ -351,7 +353,7 @@ const getReceipts = async (req, res) => {
     if (Object.keys(createdAtRange).length > 0) {
       filterOptions.createdAt = createdAtRange;
     }
-
+filterOptions['laybuy.status'] = { $ne: 'forfeited' };
     // NEW: ?item=<text> finds receipts that contain an item whose name matches (any letter case)
     if (typeof req.query.item === 'string' && req.query.item.trim()) {
       const itemTerm = req.query.item.trim().replace(/\s+/g, ' ').slice(0, 100);
@@ -659,7 +661,8 @@ const getLaybuys = async (req, res) => {
      .sort({ 'laybuy.dueDate': 1 })
   .populate('createdBy', 'name');
 
-    const totalOutstanding = laybuys.reduce((sum, r) => sum + (r.laybuy?.balanceRemaining || 0), 0);
+    const totalOutstanding = laybuys.reduce((sum, r) =>
+  sum + (r.laybuy?.status === 'forfeited' ? 0 : r.laybuy?.balanceRemaining || 0), 0);
 
     return res.status(200).json({
       success: true,
@@ -769,6 +772,10 @@ const addLaybuyPayment = async (req, res) => {
     if (receipt.laybuy.status === 'completed' || receipt.laybuy.status === 'cancelled') {
       return res.status(400).json({ success: false, message: `This lay-buy is already ${receipt.laybuy.status}` });
     }
+    if (receipt.laybuy.status === 'forfeited' || graceEndFor(receipt.laybuy.dueDate) < new Date()) {
+  return res.status(400).json({ success: false, message: 'The 2-week allowance has ended for this lay-buy' });
+}
+
     // NEW: reject overpayments so a method's totals can never be inflated.
     // Work in cents to avoid floating-point surprises (e.g. 0.1 + 0.2).
     const balanceCents = Math.round(receipt.laybuy.balanceRemaining * 100);

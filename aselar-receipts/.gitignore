@@ -12,7 +12,7 @@ dist
 dist-ssr
 *.local
 *.txt
-
+.local-uploads
 # Environment variables
 .env
 .env.production

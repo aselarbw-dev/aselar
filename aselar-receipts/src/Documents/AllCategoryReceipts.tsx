@@ -13,7 +13,7 @@ import { ClipLoader } from 'react-spinners';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import styles from './AllCategoryReceipts.module.css'; // Assume a similar CSS module for category receipts
-
+import ForfeitedLaybuys from '../Forfeited/ForfeitedLaybuys';
 interface ReceiptItem {
   name: string;
   quantity: number;
@@ -49,10 +49,11 @@ interface SalePayment {
 interface LaybuyDetails {
   dueDate: string;
   balanceRemaining: number;
-  status: 'active' | 'completed' | 'overdue' | 'cancelled';
+  status: 'active' | 'completed' | 'overdue' | 'cancelled' | 'forfeited';
   payments?: LaybuyPayment[]; // missing/empty on lay-buys made before the ledger existed
   reminderSentAt?: string | null;
   overdueNoticeSentAt?: string | null;
+    restockedAt?: string | null;
 }
 
 interface ReceiptData {
@@ -395,37 +396,40 @@ useEffect(() => {
     };
   }, [searchTerm]);
 
- const fetchReceipts = async () => {
-  try {
-    setLoading(true);
-    const response = await axios.get(`${import.meta.env.VITE_CATEGORY_RECEIPTS_SERVICE_URL}api/get-all`, {
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem('token')}`,
-      },
-      // ask for everything (backend default is 10) — filtering, the seller
-      // lookup and the summary all run on the full set; pagination happens in the UI
-      params: { limit: FETCH_ALL_LIMIT, _t: Date.now() },
-      withCredentials: true,
-    });
-
-    console.log('Fetched receipts data:', response.data); // Debug log
-    const receiptsData = response.data.data || [];
-    setReceipts(receiptsData);
-    setTotalReceipts(receiptsData.length);
-  } catch (error: any) {
-    console.error('Fetch receipts error:', error);
-    if (error.response?.status === 404) {
-      console.log('No receipts found (404) - treating as empty');
-      setReceipts([]);
-      setTotalReceipts(0);
-    } else {
-      toast.error('Failed to fetch receipts');
+   const fetchReceipts = async () => {
+    try {
+      setLoading(true);
+      const url = import.meta.env.VITE_CATEGORY_RECEIPTS_SERVICE_URL;
+      const auth = {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+        withCredentials: true,
+      };
+      const [response, expired] = await Promise.all([
+        axios.get(`${url}api/get-all`, { ...auth, params: { limit: FETCH_ALL_LIMIT, _t: Date.now() } }),
+        axios
+          .get(`${url}api/laybuys`, { ...auth, params: { status: 'forfeited', _t: Date.now() } })
+          .catch(() => null),
+      ]);
+      const main: ReceiptData[] = response.data.data || [];
+      const ids = new Set(main.map((r) => r._id));
+      const extra: ReceiptData[] = (expired?.data.data || []).filter((r: ReceiptData) => !ids.has(r._id));
+      const all = [...main, ...extra].sort(
+        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+      setReceipts(all);
+      setTotalReceipts(all.length);
+    } catch (error: any) {
+      console.error('Fetch receipts error:', error);
+      if (error.response?.status === 404) {
+        setReceipts([]);
+        setTotalReceipts(0);
+      } else {
+        toast.error('Failed to fetch receipts');
+      }
+    } finally {
+      setLoading(false);
     }
-  } finally {
-    setLoading(false);
-  }
-};
-
+  };
   // separate, unpaginated fetch of every open lay-buy — powers the total and the reminders
   const fetchActiveLaybuys = async () => {
     try {
@@ -474,14 +478,16 @@ useEffect(() => {
   };
 
   // badge styling — orange while active, red once overdue, green once fully paid
-  const laybuyBadgeClass = (r: ReceiptData) => {
+    const laybuyBadgeClass = (r: ReceiptData) => {
     if (!r.laybuy) return styles.laybuyBadge;
     if (r.laybuy.status === 'completed') return `${styles.laybuyBadge} ${styles.laybuyBadgePaid}`;
-    if (new Date(r.laybuy.dueDate) < new Date()) return `${styles.laybuyBadge} ${styles.laybuyBadgeOverdue}`;
+    if (r.laybuy.status === 'forfeited' || new Date(r.laybuy.dueDate) < new Date())
+      return `${styles.laybuyBadge} ${styles.laybuyBadgeOverdue}`;
     return styles.laybuyBadge;
   };
   const laybuyBadgeLabel = (r: ReceiptData) => {
     if (!r.laybuy) return 'LAY-BUY';
+    if (r.laybuy.status === 'forfeited') return 'LAY-BUY — EXPIRED';
     return r.laybuy.status === 'completed' ? 'LAY-BUY — PAID' : 'LAY-BUY';
   };
 
@@ -570,8 +576,11 @@ useEffect(() => {
 
   // summary over the WHOLE filtered set (all pages). Cancelled/refunded receipts are excluded.
   const summary = useMemo(() => {
-    const countable = filteredReceipts.filter(
-      (r) => (!r.status || r.status === 'completed') && r.laybuy?.status !== 'cancelled'
+        const countable = filteredReceipts.filter(
+      (r) =>
+        (!r.status || r.status === 'completed') &&
+        r.laybuy?.status !== 'cancelled' &&
+        r.laybuy?.status !== 'forfeited'
     );
 
     let totalSales = 0;
@@ -648,7 +657,10 @@ useEffect(() => {
       if (isLay) s.laybuyTotal += r.total;
       else s.normalTotal += r.total;
     });
-
+    // expired lay-buys: no sale, but the money already paid was collected
+    filteredReceipts.forEach((r) => {
+      if (r.laybuy?.status === 'forfeited') collected += r.cashPaid;
+    });
     const items = Array.from(itemMap.values()).sort((a, b) => b.revenue - a.revenue);
     const sellers = Array.from(sellerMap.values()).sort((a, b) => b.total - a.total);
 
@@ -1189,7 +1201,7 @@ useEffect(() => {
           })}
         </div>
       )}
-
+      <ForfeitedLaybuys onForfeit={() => { fetchReceipts(); fetchActiveLaybuys(); }} />
       {receipts.length === 0 ? (
         <div className={styles.noDataContainer}>
           <div className={styles.noDataIcon}>💸</div>
@@ -1497,7 +1509,7 @@ useEffect(() => {
           <div className={styles.receiptsGrid}>
             {pagedReceipts.map((receipt) => {
               const isLaybuy = receipt.saleType === 'laybuy';
-              const isOpenLaybuy = isLaybuy && receipt.laybuy && receipt.laybuy.status !== 'completed' && receipt.laybuy.status !== 'cancelled';
+              const isOpenLaybuy = isLaybuy && receipt.laybuy && receipt.laybuy.status !== 'completed' && receipt.laybuy.status !== 'cancelled'  && receipt.laybuy.status !== 'forfeited';
               const laybuyPayments = receipt.laybuy?.payments || [];
               // NEW: how a normal sale was paid; "split" means more than one method was used
               const salePayments = !isLaybuy ? (receipt.payments || []) : [];
@@ -1663,7 +1675,11 @@ useEffect(() => {
                     {isLaybuy && receipt.laybuy?.status === 'completed' && (
                       <div className={styles.laybuyPaidMessage}>✅ Paid in full</div>
                     )}
-            
+                                {receipt.laybuy?.status === 'forfeited' && (
+                      <div className={`${styles.reminderItem} ${styles.reminderOverdue}`}>
+                        {receipt.laybuy.restockedAt ? 'Expired: items back in stock' : 'Expired: check the stock'}
+                      </div>
+                    )}
                     <div className={styles.footer}>
                       <p className={styles.tag}>Powered by Aselar, a TeX product.</p>
                       <p className={styles.thankYou}>Thank you for your business!</p>

@@ -116,7 +116,7 @@ const LaybuySchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['active', 'completed', 'overdue', 'cancelled'],
+    enum: ['active', 'completed', 'overdue', 'cancelled', 'forfeited'],
     default: 'active'
   },
   // NEW: every installment paid after the deposit, each with its payment method.
@@ -134,6 +134,10 @@ const LaybuySchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  graceEndsAt: { type: Date, default: null },
+forfeitedAt: { type: Date, default: null },
+restockedAt: { type: Date, default: null },
+restockFailed: { type: [String], default: [] },
   overdueNoticeSentAt: {
     type: Date,
     default: null

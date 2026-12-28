@@ -15,7 +15,9 @@ const {
   deleteSalesReport,
   getStockMovements     // NEW
 } = require('../controllers/categories');
-
+const { getForfeitedLaybuys, markRestocked } = require('../controllers/laybuyForfeitController');
+router.get('/laybuy-forfeits', protect, getForfeitedLaybuys);
+router.put('/laybuy-forfeits/:id/restocked', protect, markRestocked);
 router.post('/add-category', protect, createCategory);
 router.post('/process-sale', protect, processSale);
 router.get('/get-categories', protect, getAllCategories);

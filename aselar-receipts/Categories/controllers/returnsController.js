@@ -74,7 +74,9 @@ const processReturn = async (req, res) => {
     if (!originalReceipt) {
       return res.status(404).json({ message: 'Original receipt not found' });
     }
-
+if (originalReceipt.laybuy?.status === 'forfeited') {
+  return res.status(409).json({ message: 'This lay-buy expired and its items were already handled.' });
+}
     // A receipt can be returned in several steps, but never beyond what it sold.
     // A receipt can contain the same product on several lines (e.g. "Marq x3" and
     // "Marq x2"), so quantity is tracked per receipt line and allocated in order.

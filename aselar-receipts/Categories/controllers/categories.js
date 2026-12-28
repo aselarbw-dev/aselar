@@ -681,7 +681,7 @@ const deleteSalesReport = async (req, res) => {
 };
 
 // NEW: Read the stock audit trail.
-// GET ?itemId=&categoryId=&type=&from=YYYY-MM-DD&to=YYYY-MM-DD&page=1&limit=50
+// GET ?itemId=&categoryId=&type=&q=&from=YYYY-MM-DD&to=YYYY-MM-DD&page=1&limit=50
 const getStockMovements = async (req, res) => {
   try {
     if (!req.user) {
@@ -689,16 +689,19 @@ const getStockMovements = async (req, res) => {
     }
 
     const { itemId, categoryId, type, from, to, q, page = 1, limit = 50 } = req.query;
-    if (q) {
-  const safe = String(q).trim().slice(0, 60).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (safe) filter.itemName = { $regex: safe, $options: 'i' };
-}
     await connectDB();
 
     const filter = { user: req.user._id };
     if (itemId) filter.itemId = itemId;
     if (categoryId) filter.categoryId = categoryId;
     if (type) filter.type = type;
+
+    // search by item name (must come after "filter" is declared)
+    if (q) {
+      const safe = String(q).trim().slice(0, 60).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (safe) filter.itemName = { $regex: safe, $options: 'i' };
+    }
+
     if (from || to) {
       filter.createdAt = {};
       if (from) filter.createdAt.$gte = new Date(`${from}T00:00:00`);
@@ -720,7 +723,8 @@ const getStockMovements = async (req, res) => {
         .lean(),
       StockMovement.countDocuments(filter),
     ]);
-        // NEW: attach the receipt number to sale rows (read-time join; the ledger is never edited)
+
+    // attach the receipt number to sale rows (read-time join; the ledger is never edited)
     const saleRefs = [...new Set(movements.filter((m) => m.type === 'SALE' && m.refId).map((m) => m.refId))];
     if (saleRefs.length > 0) {
       try {
@@ -742,7 +746,6 @@ const getStockMovements = async (req, res) => {
     res.status(500).json({ message: 'Failed to fetch stock movements', error: error.message });
   }
 };
-
 module.exports = {
   createCategory,
   items,

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import ForfeitedLaybuys from '../Forfeited/ForfeitedLaybuys';
 import axios from 'axios';
 import { toast } from 'react-toastify';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -34,7 +35,7 @@ interface LaybuyCustomer {
 interface LaybuyDetails {
   dueDate: string;
   balanceRemaining: number;
-  status: 'active' | 'completed' | 'overdue' | 'cancelled';
+  status: 'active' | 'completed' | 'overdue' | 'cancelled' | 'forfeited';
   payments?: LaybuyPayment[]; // empty/missing on older lay-buys
   customer?: LaybuyCustomer; // NEW
   reminderSentAt?: string | null;
@@ -79,7 +80,7 @@ const REMINDER_WINDOW_DAYS = 3;
 // shared with AllCategoryReceipts — dismissing here also dismisses it there, and vice versa
 const DISMISSED_LAYBUYS_KEY = 'aselar_dismissed_laybuy_reminders';
 // same methods as the POS payment modal (Lay-buy itself isn't a way to pay an installment)
-const PAYMENT_METHOD_OPTIONS = ['Cash', 'Swiped', 'Orange Money', 'MyZaka', 'Other'] as const;
+const PAYMENT_METHOD_OPTIONS = ['Cash', 'Swiped', 'Orange Money', 'MyZaka', 'Pay2Cell', 'Ewallet', 'Other'] as const;
 // customer search starts at this many characters (the server enforces it too)
 const CUSTOMER_SEARCH_MIN_CHARS = 3;
 const EMPTY_IDS = new Set<string>();
@@ -235,8 +236,9 @@ const LaybuyReceipts: React.FC = () => {
     if (new Date(r.laybuy.dueDate) < new Date()) return `${styles.laybuyBadge} ${styles.laybuyBadgeOverdue}`;
     return styles.laybuyBadge;
   };
-  const laybuyBadgeLabel = (r: ReceiptData) => {
+    const laybuyBadgeLabel = (r: ReceiptData) => {
     if (!r.laybuy) return 'LAY-BUY';
+    if (r.laybuy.status === 'forfeited') return 'LAY-BUY — EXPIRED';
     return r.laybuy.status === 'completed' ? 'LAY-BUY — PAID' : 'LAY-BUY';
   };
 
@@ -353,7 +355,7 @@ const LaybuyReceipts: React.FC = () => {
         // recompute outstanding total from the freshest data
         const refreshed = laybuys.map((r) => (r._id === receiptId ? updatedReceipt : r));
         setTotalOutstanding(
-          refreshed.reduce((sum, r) => sum + (r.laybuy?.balanceRemaining || 0), 0)
+          refreshed.reduce((sum, r) => sum + (r.laybuy?.status === 'forfeited' ? 0 : r.laybuy?.balanceRemaining || 0), 0)
         );
       } else {
         toast.error(data.message || 'Failed to record payment');
@@ -454,7 +456,7 @@ const LaybuyReceipts: React.FC = () => {
           </div>
         </div>
       </div>
-
+ <ForfeitedLaybuys onForfeit={fetchLaybuys} />
       {/* Filters */}
       <div className={styles.filterBar}>
         <div className={styles.searchBox}>
@@ -529,7 +531,7 @@ const LaybuyReceipts: React.FC = () => {
       ) : (
         <div className={styles.receiptsGrid}>
           {filteredLaybuys.map((receipt) => {
-            const isOpenLaybuy = receipt.laybuy && receipt.laybuy.status !== 'completed' && receipt.laybuy.status !== 'cancelled';
+            const isOpenLaybuy = receipt.laybuy && receipt.laybuy.status !== 'completed' && receipt.laybuy.status !== 'cancelled' && receipt.laybuy.status !== 'forfeited';
             const payments = receipt.laybuy?.payments || [];
             const customer = receipt.laybuy?.customer;
             const hasCustomer = !!(customer && (customer.name || customer.idNumber || customer.phone));

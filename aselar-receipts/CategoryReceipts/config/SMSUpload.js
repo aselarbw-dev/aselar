@@ -30,13 +30,23 @@ const escapeHtml = (str) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+const MASK_ID_ON_SENT_COPIES = true; // true sends only the last 4 characters
 
+const customerLines = (c) => {
+  const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const name = text(c?.name, 100);
+  const phone = text(c?.phone, 30);
+  let id = text(c?.idNumber, 40);
+  if (id && MASK_ID_ON_SENT_COPIES) id = `****${id.slice(-4)}`;
+  return [name && `Customer: ${name}`, id && `ID/Passport: ${id}`, phone && `Phone: ${phone}`].filter(Boolean);
+};
 // SMS receipt endpoint (generates PDF, uploads, sends SMS with details and link)
 const SMSUpload = async (req, res) => {
   try {
     const {
       phoneNumber,
       receiptsNumber,
+      customer,
       countryCode, // ← added
       items = [],
       vat,
@@ -86,6 +96,7 @@ const SMSUpload = async (req, res) => {
       cashPaid,
       discount,
       htmlContent,
+      customerLines: customerLines(customer),
       createdAt,  // ← ADD (for date)
       companyInfo,  // ← ADD (for header)
       change,
@@ -141,6 +152,7 @@ const formatItemsForSMS = (items) => {
 // SMS template: Now includes formatted items list
 const itemsFormatted = formatItemsForSMS(items);
 const smsMessage = `Hello! Receipt #${receiptsNumber} ready.
+${receiptsData.customerLines.join('\n')}
 
  Items:
 ${itemsFormatted}
@@ -202,6 +214,7 @@ const generateQR = async (req, res) => {
     const {
       receiptsNumber,
       items,
+      customer,
       vat,
       total,
       subtotal,  // ← ADD
@@ -255,7 +268,7 @@ const generateQR = async (req, res) => {
       companyInfo,  // ← ADD (for header)
       change,
       sellerName,     
-      
+      customerLines: customerLines(customer),
       vatEnabled: vatEnabled !== false,   // NEW                           // NEW (policy)
       policyClause: cleanClause(policyClause), // NEW (policy)
       vatEnabled,   // NEW (policy)
@@ -378,6 +391,7 @@ const EmailUpload = async (req, res) => {
       receiptsNumber,
       items = [],
       vat,
+      customer,
       cashPaid,
       total,
       change,
@@ -419,6 +433,7 @@ const EmailUpload = async (req, res) => {
       discount,
       htmlContent,
       createdAt,
+      customerLines: customerLines(customer),
       companyInfo,
       change,
       sellerName, 
@@ -467,6 +482,7 @@ const EmailUpload = async (req, res) => {
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
         <h2 style="color: #1e3a8a;">Receipt #${receiptsNumber}</h2>
         <p>Hello,</p>
+        <p>${receiptsData.customerLines.map(escapeHtml).join('<br>')}</p>
         <p>Thank you for your purchase. Here is your receipt:</p>
         
         <strong>Items:</strong><br>

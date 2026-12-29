@@ -37,7 +37,8 @@ interface SalePayment {
 interface LaybuyDetails {
   dueDate: string;
   balanceRemaining: number;
-  status: 'active' | 'completed' | 'overdue' | 'cancelled';
+customer?: { name?: string; idNumber?: string; phone?: string };
+status: 'active' | 'completed' | 'overdue' | 'cancelled' | 'forfeited';
   reminderSentAt?: string | null;
   overdueNoticeSentAt?: string | null;
 }
@@ -116,8 +117,30 @@ const DetailedReceipt: React.FC = () => {
 
 useEffect(() => {
   beepRef.current = new Audio(beep);
+  beepRef.current.preload = 'auto';
   beepRef.current.load();
+
+  return () => {
+    if (beepRef.current) {
+      beepRef.current.pause();
+      beepRef.current = null;
+    }
+  };
 }, []);
+
+// Reusable success sound for receipt actions.
+// Call this only after the relevant operation has succeeded.
+const playBeep = () => {
+  const audio = beepRef.current;
+  if (!audio) return;
+
+  audio.currentTime = 0;
+  audio.play().catch((err) => {
+    // Browsers may block audio until the user has interacted with the page.
+    console.warn('Beep playback was blocked:', err);
+  });
+};
+
   let animationFrameId: number;
 
   // CHANGE 2: initialise the hook
@@ -246,10 +269,7 @@ useEffect(() => {
         if (code) {
           setScannedUrl(code.data);
           stopQRScanner();
-          if (beepRef.current) {
-  beepRef.current.currentTime = 0;
-  beepRef.current.play().catch((err) => console.error('Beep play failed:', err));
-}
+          playBeep();
           toast.success('QR code scanned successfully!');
         } else {
           animationFrameId = requestAnimationFrame(scanQRCode);
@@ -286,6 +306,7 @@ useEffect(() => {
         createdAt: receipt?.createdAt,
         htmlContent,
         sellerName: getSellerName(),
+        customer: receipt?.laybuy?.customer,
         policyClause, // NEW (policy)
         companyInfo: {
           nameOfBusiness: businessProfile?.nameOfBusiness,
@@ -375,7 +396,17 @@ useEffect(() => {
   // NEW: a normal sale paid with more than one method lists each payment on the receipt
   const salePayments: SalePayment[] = !isLaybuy ? (receipt?.payments ?? []) : [];
   const isSplit = salePayments.length > 1;
-
+  const renderCustomer = () => {
+    const c = receipt?.laybuy?.customer;
+    if (!isLaybuy || !c || !(c.name || c.idNumber || c.phone)) return null;
+    return (
+      <div className={styles.receiptHeader}>
+        {c.name && <h4>Customer: {c.name}</h4>}
+        {c.idNumber && <h4>ID / Passport: {c.idNumber}</h4>}
+        {c.phone && <h4>Phone: {c.phone}</h4>}
+      </div>
+    );
+  };
   // NEW: the "Paid" part of the totals. A split sale shows one line per method;
   // every other receipt keeps the single "Paid" line exactly as before.
   const renderPaidRows = (r: ReceiptData) => {
@@ -467,6 +498,7 @@ useEffect(() => {
           <h4>Date: {new Date(receipt.createdAt).toLocaleDateString()}</h4>
           {receiverName && <h4>Receiver: {receiverName}</h4>}
         </div>
+        {renderCustomer()}
 
         <div className={styles.items}>
           <h4>Product</h4>
@@ -584,11 +616,13 @@ useEffect(() => {
           total: receipt?.total,
           cashPaid: receipt?.cashPaid,
           change: receipt?.change,
+          
           paymentMethod: receipt?.paymentMethod, // NEW
           payments: receipt?.payments || [], // NEW
           createdAt: receipt?.createdAt,
           htmlContent,
           sellerName: getSellerName(),
+          customer: receipt?.laybuy?.customer,
           policyClause, // NEW (policy)
           companyInfo: {
             nameOfBusiness: businessProfile?.nameOfBusiness,
@@ -602,6 +636,7 @@ useEffect(() => {
       const data = await response.json();
 
       if (data.success) {
+        playBeep();
         toast.success(`Receipt sent successfully to ${customerEmail}`);
       } else {
         toast.error(data.error || 'Failed to send email');
@@ -647,11 +682,13 @@ useEffect(() => {
           cashPaid: receipt?.cashPaid,
           countryCode: countryCode || 'BW', // Default to 'BW' if not provided
           change: receipt?.change,
+          
           paymentMethod: receipt?.paymentMethod, // NEW
           payments: receipt?.payments || [], // NEW
           createdAt: receipt?.createdAt,
           htmlContent,
           sellerName: getSellerName(),
+          customer: receipt?.laybuy?.customer,
           policyClause, // NEW (policy)
           companyInfo: {
             nameOfBusiness: businessProfile?.nameOfBusiness,
@@ -663,8 +700,12 @@ useEffect(() => {
       });
 
       const data = await response.json();
-      if (data.success) toast.success('Receipt PDF created and SMS sent successfully!');
-      else toast.error(data.message || 'Failed to send SMS.');
+      if (data.success) {
+        playBeep();
+        toast.success('Receipt PDF created and SMS sent successfully!');
+      } else {
+        toast.error(data.message || 'Failed to send SMS.');
+      }
     } catch (error: any) {
       toast.error(error.message || 'An error occurred while processing your request.');
     } finally {
@@ -690,6 +731,7 @@ useEffect(() => {
           items: receipt?.items || [],
           subtotal: receipt?.subtotal,
           discount: receipt?.discount,
+          
           vat: receipt?.vat,
           vatEnabled: receipt?.vatEnabled !== false, // NEW
           total: receipt?.total,
@@ -700,6 +742,7 @@ useEffect(() => {
           createdAt: receipt?.createdAt,
           htmlContent,
           sellerName: getSellerName(),
+          customer: receipt?.laybuy?.customer,
           policyClause, // NEW (policy)
           companyInfo: {
             nameOfBusiness: businessProfile?.nameOfBusiness,
@@ -711,8 +754,12 @@ useEffect(() => {
       });
 
       const data = await response.json();
-      if (data.success) toast.success('Receipt sent successfully via WhatsApp!');
-      else toast.error(data.message || 'Failed to send WhatsApp.');
+      if (data.success) {
+        playBeep();
+        toast.success('Receipt sent successfully via WhatsApp!');
+      } else {
+        toast.error(data.message || 'Failed to send WhatsApp.');
+      }
     } catch (error: any) {
       toast.error(error.message || 'An error occurred while processing your request.');
     } finally {
@@ -747,7 +794,7 @@ useEffect(() => {
           <h4>Date: {new Date(receipt.createdAt).toLocaleDateString()}</h4>
           {receiverName && <h4>Receiver: {receiverName}</h4>}
         </div>
-
+         {renderCustomer()}
         <div className={styles.items}>
           <h4>Product</h4>
           <h4>Qty</h4>
@@ -840,7 +887,7 @@ useEffect(() => {
       </div>
 
       {/* NEW: installment payment recording — lives outside the printable receipt itself */}
-      {isLaybuy && receipt.laybuy && receipt.laybuy.status !== 'completed' && receipt.laybuy.status !== 'cancelled' && (
+      {isLaybuy && receipt.laybuy && receipt.laybuy.status !== 'completed' && receipt.laybuy.status !== 'cancelled' && receipt.laybuy.status !== 'forfeited' && (
         <div className={styles.laybuyPaymentSection}>
           <h4>Record a lay-buy payment</h4>
           <div className={styles.laybuyPaymentRow}>

@@ -80,8 +80,31 @@ const Receipt: React.FC = () => {
   const [isEmailModalOpen, setIsEmailModalOpen] = useState<boolean>(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const beepRef = useRef<HTMLAudioElement | null>(null);
   let animationFrameId: number;
+useEffect(() => {
+  const audio = new Audio(beep);
+  audio.preload = 'auto';
 
+  beepRef.current = audio;
+
+  return () => {
+    audio.pause();
+    audio.currentTime = 0;
+    beepRef.current = null;
+  };
+}, []);
+const playBeep = () => {
+  const audio = beepRef.current;
+
+  if (!audio) return;
+
+  audio.currentTime = 0;
+
+  audio.play().catch(() => {
+    // Browser may block playback until user interaction.
+  });
+};
   useEffect(() => {
     const fetchAllData = async () => {
       try {
@@ -239,8 +262,7 @@ const Receipt: React.FC = () => {
         if (code) {
           setScannedUrl(code.data);
           stopQRScanner();
-          const beepSound = new Audio(beep);
-          beepSound.play().catch(() => {});
+          playBeep();
           toast.success('QR code scanned successfully!');
         } else {
           animationFrameId = requestAnimationFrame(scanQRCode);
@@ -483,6 +505,7 @@ const Receipt: React.FC = () => {
 
       const data = await response.json();
       if (data.success) {
+        playBeep();
         toast.success('Receipt PDF created and SMS sent successfully!');
       } else {
         toast.error(data.message || 'Failed to send SMS.');
@@ -548,6 +571,7 @@ const Receipt: React.FC = () => {
       const data = await response.json();
 
       if (data.success) {
+        playBeep();
         toast.success('✅ Receipt PDF sent successfully via WhatsApp Sandbox!');
       } else {
         toast.error(data.error || data.message || 'Failed to send WhatsApp receipt.');
@@ -604,6 +628,7 @@ const handleEmailModalSubmit = async (customerEmail: string) => {
       const data = await response.json();
 
       if (data.success) {
+      playBeep();
         toast.success(`✅ Receipt sent successfully to ${customerEmail}`);
       } else {
         toast.error(data.error || 'Failed to send email');

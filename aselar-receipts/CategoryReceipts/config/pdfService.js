@@ -255,7 +255,14 @@ class PDFServiceJsPDF {
     });
 
     y += 16 + 10;
-
+    const who = receiptsData.customerLines || [];
+    if (who.length) {
+      font('normal', 9.5);
+      color(C.ink);
+      const wrapped = pdf.splitTextToSize(who.join('   |   '), contentW - 12);
+      pdf.text(wrapped, margin + 6, y - 3);
+      y += wrapped.length * 4.7 + 3;
+    }
     // ---------- ITEMS TABLE ----------
     const colW = [12, 80, 18, 35, 35]; // #, Item, Qty, Price, Total (sums to 180)
     const qtyR = margin + colW[0] + colW[1] + colW[2] - 3;

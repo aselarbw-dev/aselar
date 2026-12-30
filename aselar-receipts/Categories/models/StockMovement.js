@@ -51,5 +51,5 @@ const blocked = () => {
 ['updateOne', 'updateMany', 'findOneAndUpdate', 'findOneAndDelete', 'deleteOne', 'deleteMany'].forEach((op) =>
   stockMovementSchema.pre(op, blocked)
 );
-
+StockMovementSchema.index({ user: 1, createdAt: 1 });
 module.exports = mongoose.model('StockMovement', stockMovementSchema);

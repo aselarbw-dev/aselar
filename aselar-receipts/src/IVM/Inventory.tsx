@@ -168,6 +168,9 @@ const Inventory: React.FC = () => {
               <Link to="/sales-report">
                 <p>Sales Report</p>
               </Link>
+         <Link to="/stock-valuation">
+                <p>Stock Valuation</p>
+              </Link>
 
               <Link to="/recon">
                 <p>Reconciliation</p>

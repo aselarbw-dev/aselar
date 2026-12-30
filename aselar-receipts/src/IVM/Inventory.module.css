@@ -172,12 +172,13 @@
     background-color: #0b5cff;
     width: 150px;
     max-width: calc(100vw - 20px);
-    min-height: 200px;
-    max-height: 90vh;
+    
+    max-height: 100vh;
     overflow-y: auto;
     border-radius: 4px;
     z-index: 999;
     box-sizing: border-box;
+    
     overflow:hidden;
 }
 

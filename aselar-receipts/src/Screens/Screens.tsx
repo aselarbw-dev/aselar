@@ -6,6 +6,7 @@ import { Routes, Route } from "react-router-dom";
 import { ClipLoader } from "react-spinners";
 const Home = lazy(() => import("../Pages/Home"));
 const ReceiptsList = lazy(() => import("../Returns/ReceiptsList"));
+const StockValuation = lazy(() => import("../StockValues/StockValuation"));
 const ReceiptPolicyStep = lazy(() => import("../Policy/ReceiptPolicyStep"));
 const NotFound = lazy(() => import("../Componets/NotFound"));
 const OrderForm = lazy(() => import("../Orders/OrderForm"));
@@ -79,6 +80,7 @@ const Screens = () => {
         <Route path="/current-receipt" element={<DetailedReceipt />} />
         <Route path="/all-receipts" element={<AllReceipts />} />
         <Route path="/stock-history" element={<StockHistory />} />
+        <Route path="/stock-valuation" element={<StockValuation />} />
         <Route path="/laybuy-receipts" element={<LaybuyReceipts />} />
         <Route path="/scan-history" element={<ScanHistory />} />
         <Route path="/all-quotes" element={<AllQuotes/>} />

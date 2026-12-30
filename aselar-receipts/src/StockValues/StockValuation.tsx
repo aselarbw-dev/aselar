@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
+import {
+  AlignmentType, Document, Footer, HeadingLevel, ImageRun, Packer, PageNumber,
+  PageOrientation, Paragraph, Table, TableCell, TableRow, TextRun, WidthType,
+} from 'docx';
 import styles from './StockValuation.module.css';
 
 interface Row {
@@ -86,6 +90,217 @@ const csvCell = (v: unknown) => {
   if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
   return `"${s.replace(/"/g, '""')}"`;
 };
+
+// ───────── Word stock-take document ─────────
+// Word charts are drawn on a canvas and placed in the document as pictures.
+const chartImage = (height: number, draw: (g: CanvasRenderingContext2D) => void) => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1200;
+  canvas.height = height;
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, 1200, height);
+  g.font = '24px Arial';
+  g.textBaseline = 'middle';
+  draw(g);
+  const data = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), (c) => c.charCodeAt(0));
+  return new Paragraph({
+    children: [new ImageRun({ type: 'png', data, transformation: { width: 600, height: height / 2 } })],
+  });
+};
+
+type Group = { name: string; items: Row[]; openingValue: number; closingValue: number; closingCostValue: number };
+
+const barChart = (groups: Group[]) => {
+  const top = [...groups].sort((a, b) => b.closingValue - a.closingValue).slice(0, 8);
+  const max = Math.max(1, ...top.flatMap((x) => [x.openingValue, x.closingValue]));
+  return chartImage(60 + top.length * 70, (g) => {
+    ['Opening', 'Closing'].forEach((label, i) => {
+      g.fillStyle = COLORS[i];
+      g.fillRect(300 + i * 180, 12, 22, 22);
+      g.fillStyle = '#000';
+      g.fillText(label, 330 + i * 180, 24);
+    });
+    top.forEach((x, i) => {
+      const y = 55 + i * 70;
+      g.fillStyle = '#000';
+      g.fillText(x.name.slice(0, 20), 10, y + 30);
+      [x.openingValue, x.closingValue].forEach((v, j) => {
+        const width = (Math.max(v, 0) / max) * 650;
+        g.fillStyle = COLORS[j];
+        g.fillRect(300, y + j * 30, width, 26);
+        g.fillStyle = '#000';
+        g.fillText(pula(v), 310 + width, y + j * 30 + 14);
+      });
+    });
+  });
+};
+
+const donutChart = (groups: Group[]) => {
+  const data = slicesOf(groups.map((x) => ({ name: x.name, value: x.closingValue })));
+  const total = data.reduce((t, d) => t + d.value, 0);
+  return chartImage(380, (g) => {
+    let angle = -Math.PI / 2;
+    data.forEach((d, i) => {
+      const next = angle + (d.value / total) * Math.PI * 2;
+      g.strokeStyle = COLORS[i];
+      g.lineWidth = 70;
+      g.beginPath();
+      g.arc(200, 190, 130, angle, next);
+      g.stroke();
+      angle = next;
+      g.fillStyle = COLORS[i];
+      g.fillRect(420, 60 + i * 42, 24, 24);
+      g.fillStyle = '#000';
+      g.fillText(`${d.name}: ${pula(d.value)} (${((d.value / total) * 100).toFixed(1)}%)`, 460, 72 + i * 42);
+    });
+  });
+};
+
+const wordTable = (widths: number[], header: string[], body: (string | number)[][]) => {
+  const row = (cells: (string | number)[], isHeader = false) =>
+    new TableRow({
+      tableHeader: isHeader,
+      cantSplit: true,
+      children: cells.map((value, i) => new TableCell({
+        width: { size: widths[i], type: WidthType.DXA },
+        margins: { top: 60, bottom: 60, left: 60, right: 60 },
+        children: [new Paragraph({ children: [new TextRun({ text: String(value), bold: isHeader, size: 16 })] })],
+      })),
+    });
+  return new Table({
+    columnWidths: widths,
+    width: { size: widths.reduce((a, b) => a + b, 0), type: WidthType.DXA },
+    rows: [row(header, true), ...body.map((r) => row(r))],
+  });
+};
+
+const heading = (text: string, newPage = false) =>
+  new Paragraph({ text, heading: HeadingLevel.HEADING_1, pageBreakBefore: newPage });
+const line = (text: string) => new Paragraph({ spacing: { before: 120, after: 120 }, children: [new TextRun(text)] });
+
+const buildStockTakeDoc = (date: string, groups: Group[], isFiltered: boolean) => {
+  const all = totalsOf(groups.flatMap((x) => x.items));
+  const hasValue = all.closingValue > 0;
+
+  return new Document({
+    styles: {
+      default: {
+        document: { run: { font: 'Arial', size: 20 } },
+        heading1: {
+          run: { font: 'Arial', size: 28, bold: true, color: '0B5577' },
+          paragraph: { spacing: { before: 240, after: 120 }, keepNext: true },
+        },
+      },
+    },
+    sections: [{
+      properties: {
+        page: {
+          size: { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE },
+          margin: { top: 720, bottom: 720, left: 720, right: 720 },
+        },
+      },
+      footers: {
+        default: new Footer({
+          children: [new Paragraph({
+            alignment: AlignmentType.RIGHT,
+            children: [new TextRun({ children: ['Page ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES] })],
+          })],
+        }),
+      },
+      children: [
+        heading(`Stock take and valuation: ${date}${isFiltered ? ' (filtered items only)' : ''}`),
+        line(`Printed ${new Date().toLocaleString('en-GB')}. Count date and time: ____________________`),
+        wordTable(
+          [5400, 3300, 3300, 3398],
+          ['Category', 'Opening value', 'Closing value', 'Closing at cost'],
+          [
+            ...groups.map((x) => [x.name, pula(x.openingValue), pula(x.closingValue), pula(x.closingCostValue)]),
+            ['TOTAL', pula(all.openingValue), pula(all.closingValue), pula(all.closingCostValue)],
+          ],
+        ),
+        ...(hasValue
+          ? [heading('Opening and closing value (top 8 categories)', true), barChart(groups),
+             heading('Share of closing value', true), donutChart(groups)]
+          : []),
+        heading('Count sheets', true),
+        line('Variance = Counted - System. Variance value = Variance x Cost. A minus figure means stock is missing.'),
+        ...groups.flatMap((x) => [
+          heading(x.name),
+          wordTable(
+            [500, 2400, 1400, 800, 900, 900, 800, 700, 700, 700, 900, 1100, 1100, 1000, 1498],
+            ['#', 'Item', 'Code', 'Unit', 'Price', 'Cost', 'Opening', 'In', 'Sold', 'Adj', 'System', 'Written record', 'Counted', 'Variance', 'Remarks'],
+            x.items.map((r) => [
+              r.no, r.item, r.customCode || r.barcode, r.unit, r.price.toFixed(2), r.cost.toFixed(2),
+              r.openingQty, r.stockIn, r.sold, r.adjusted, r.closingQty, '', '', '', '',
+            ]),
+          ),
+        ]),
+        heading('Reconciliation summary', true),
+        wordTable(
+          [9000, 6398],
+          ['Check', 'Result'],
+          [
+            'Items counted', 'Items with a variance', 'Total shortage value at cost (BWP)',
+            'Total surplus value at cost (BWP)', 'Sales in written book not entered in the system',
+            'Deliveries received but not entered', 'Damaged or expired stock', 'Unexplained difference',
+          ].map((label) => [label, '']),
+        ),
+        ...['Counted by', 'Checked by', 'Approved by (owner)'].map((who) =>
+          line(`${who}: ______________________   Signature: ______________________   Date: ____________`)),
+      ],
+    }],
+  });
+};
+
+// Blind count: no system quantities, movements, prices or values, so staff must count.
+const buildBlindCountDoc = (date: string, groups: Group[]) =>
+  new Document({
+    styles: {
+      default: {
+        document: { run: { font: 'Arial', size: 20 } },
+        heading1: {
+          run: { font: 'Arial', size: 28, bold: true, color: '0B5577' },
+          paragraph: { spacing: { before: 240, after: 120 }, keepNext: true },
+        },
+      },
+    },
+    sections: [{
+      properties: {
+        page: {
+          size: { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE },
+          margin: { top: 720, bottom: 720, left: 720, right: 720 },
+        },
+      },
+      footers: {
+        default: new Footer({
+          children: [new Paragraph({
+            alignment: AlignmentType.RIGHT,
+            children: [new TextRun({ children: ['Page ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES] })],
+          })],
+        }),
+      },
+      children: [
+        heading(`Stock count sheet: ${date}`),
+        line('Count what is physically there and write it in. Write 0 if there is none. Do not leave blanks.'),
+        line('Count date and time: ____________________   Area or shelf: ____________________'),
+        ...groups.flatMap((x) => {
+          const items = x.items.filter((r) => !r.item.endsWith(' (deleted)'));
+          if (!items.length) return [];
+          return [
+            heading(x.name),
+            wordTable(
+              [600, 4200, 2200, 1200, 1800, 1800, 3598],
+              ['#', 'Item', 'Code', 'Unit', 'First count', 'Recount', 'Remarks'],
+              items.map((r) => [r.no, r.item, r.customCode || r.barcode, r.unit, '', '', '']),
+            ),
+          ];
+        }),
+        ...['Counted by', 'Received by'].map((who) =>
+          line(`${who}: ______________________   Signature: ______________________   Date: ____________`)),
+      ],
+    }],
+  });
 
 const StockValuation: React.FC = () => {
   const [date, setDate] = useState(today());
@@ -174,6 +389,17 @@ const StockValuation: React.FC = () => {
     XLSX.writeFile(book, `stock-valuation-${date}${isFiltered ? '-filtered' : ''}.xlsx`);
   };
 
+  const downloadWord = async (blind = false) => {
+    try {
+      const doc = blind ? buildBlindCountDoc(date, groups) : buildStockTakeDoc(date, groups, isFiltered);
+      const blob = await Packer.toBlob(doc);
+      save(blob, `${blind ? 'blind-count' : 'stock-take'}-${date}${isFiltered ? '-filtered' : ''}.docx`);
+    } catch (err) {
+      console.error('Word export failed:', err);
+      setError('The Word document could not be created. Please try again.');
+    }
+  };
+
   const disabled = loading || filtered.length === 0;
 
   return (
@@ -185,6 +411,8 @@ const StockValuation: React.FC = () => {
             onChange={(e) => e.target.value && setDate(e.target.value)} />
           <button onClick={downloadCsv} disabled={disabled}>Download CSV</button>
           <button onClick={downloadExcel} disabled={disabled}>Download Excel</button>
+          <button onClick={() => downloadWord()} disabled={disabled}>Download Word</button>
+          <button onClick={() => downloadWord(true)} disabled={disabled}>Blind count sheet</button>
         </div>
       </header>
 

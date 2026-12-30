@@ -19,6 +19,7 @@
     "@zxing/library": "^0.23.0",
     "axios": "^1.7.2",
     "chart.js": "^4.4.6",
+    "docx": "^9.22.0",
     "framer-motion": "^12.26.2",
     "html-to-image": "^1.11.13",
     "html2canvas": "^1.4.1",

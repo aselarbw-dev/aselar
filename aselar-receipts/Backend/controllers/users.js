@@ -106,85 +106,120 @@ const requireAuth = (req, res, next) => {
     });
   }
 };
-const registerBusiness = asyncHandler(async(req, res) => {
-    // extract parameters from the request body
-    const {nameOfBusiness, password, emailBusiness,businessTin, businessPhone, place, city,vatRegistrationNumber} = req.body
+const registerBusiness = asyncHandler(async (req, res) => {
     const file = req.file;
 
+    // Delete the temp upload after ANY response (success or failure)
+    if (file) {
+        res.on('finish', () => {
+            const fs = require('fs');
+            fs.unlink(file.path, (err) => {
+                if (err) console.error('Error deleting local file:', err.message);
+            });
+        });
+    }
+
+    // Send errors straight from here, so the client always gets the real message
+    const fail = (status, message) => res.status(status).json({ success: false, message });
+
+    // extract parameters from the request body
+    const clean = (value) => (typeof value === 'string' ? value.trim() : '');
+    const body = req.body || {};
+
+    const nameOfBusiness = clean(body.nameOfBusiness);
+    const emailBusiness = clean(body.emailBusiness);
+    const businessPhone = clean(body.businessPhone);
+    const place = clean(body.place);
+    const city = clean(body.city);
+    const businessTin = clean(body.businessTin);                       // optional
+    const vatRegistrationNumber = clean(body.vatRegistrationNumber);   // optional
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    // ---- 1. Validate everything BEFORE uploading to Cloudinary ----
+    const requiredFields = {
+        'Business name': nameOfBusiness,
+        'Business email': emailBusiness,
+        'Business contact': businessPhone,
+        'Place of work': place,
+        'City / Town': city,
+        'Password': password,
+    };
+    const missing = Object.keys(requiredFields).filter((label) => !requiredFields[label]);
+    if (missing.length) {
+        return fail(400, `Please fill in: ${missing.join(', ')}.`);
+    }
+
+    if (!/^\S+@\S+\.\S+$/.test(emailBusiness)) {
+        return fail(400, 'Please provide a valid email address.');
+    }
+
+    // Same password rules as SignUp.tsx
+    const passwordProblems = [
+        password.length < 8 && 'at least 8 characters',
+        !/[A-Z]/.test(password) && 'one uppercase letter',
+        !/[a-z]/.test(password) && 'one lowercase letter',
+        !/\d/.test(password) && 'one number',
+        !/[@$!%*?&]/.test(password) && 'one special character (@ $ ! % * ? &)',
+    ].filter(Boolean);
+
+    if (passwordProblems.length) {
+        return fail(400, `Password needs: ${passwordProblems.join(', ')}.`);
+    }
+    if (!/^[A-Za-z\d@$!%*?&]+$/.test(password)) {
+        return fail(400, 'Password can only contain letters, numbers and @ $ ! % * ? & (no spaces).');
+    }
+
     if (!file) {
-        return res.status(400).json({ message: "No file uploaded" });
+        return fail(400, 'Please upload your business logo.');
     }
-    console.log('Received file:', file);
 
-    // Upload to Cloudinary
-    cloudinary.config({
-        cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-        api_key: process.env.CLOUDINARY_API_KEY,
-        api_secret: process.env.CLOUDINARY_SECRET
-    });
     let result;
-    try {
-        result = await cloudinary.uploader.upload(file.path, {
-            folder: "Aselar"
-        });
-        console.log('Cloudinary Response:', result);
-        // Optional: Clean up the local file after upload
-        const fs = require('fs');
-        fs.unlink(file.path, (err) => {
-            if (err) console.error('Error deleting local file:', err);
-        });
-    } catch (error) {
-        console.log(error.message)
-    }
+    let user;
 
-    // validate all parameters
-    if (!nameOfBusiness || !password || !emailBusiness || !businessPhone || !place || !city || !businessTin || !vatRegistrationNumber) {
-        res.status(400)
-        throw new Error("Please enter all fields to register your business")
-    }
-    
-    // validate email strength, do more here
-    // Validate email format
-    if (!emailBusiness.match(/\S+@\S+\.\S+/)) {
-        res.status(400);
-        throw new Error("Please provide a valid email address");
-    }
+    try {
+        // ---- 2. Check for an existing account ----
+        const emailExists = await User.findOne({ emailBusiness });
+        if (emailExists) {
+            return fail(409, 'This email is already registered. Please sign in instead.');
+        }
 
-    // Enhanced password validation - now handled by the model, but keeping your existing check as backup
-   const hasSpecialChar = /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?~`]/.test(password);
-if (password.length < 8 || !hasSpecialChar) {
-    res.status(401)
-    throw new Error("Password is weak — must be at least 8 characters and include a special character.")
-}
-    // check if email exists
-    const checkEmailExistence = await User.findOne({emailBusiness})
-    if (checkEmailExistence) {
-        res.status(400)
-        throw new Error("Email has already been registered.")
-    }
-    
-    // if email doesn't exist, create user (model will handle password validation)
-   let location;
-    try {
-        location = await geocodePlace(`${place}, ${city}, Botswana`);
-    } catch (err) {
-        console.warn("Geocoding failed during registration:", err.message);
-    }
-    
-    try {
-        const user = await User.create({
+        // ---- 3. Upload the logo ----
+        cloudinary.config({
+            cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+            api_key: process.env.CLOUDINARY_API_KEY,
+            api_secret: process.env.CLOUDINARY_SECRET
+        });
+
+        try {
+            result = await cloudinary.uploader.upload(file.path, { folder: 'Aselar' });
+        } catch (error) {
+            console.error('Cloudinary upload failed:', error.message);
+            return fail(502, "We couldn't upload your logo. Please try again or use a different image.");
+        }
+
+        // ---- 4. Geocode (optional, never blocks signup) ----
+        let location;
+        try {
+            location = await geocodePlace(`${place}, ${city}, Botswana`);
+        } catch (err) {
+            console.warn('Geocoding failed during registration:', err.message);
+        }
+
+        // ---- 5. Create the business ----
+        user = await User.create({
             nameOfBusiness,
             password,
             emailBusiness,
             businessPhone,
-            businessTin,
-            vatRegistrationNumber,
-            place,   // NEW
-            city,    // NEW
+            businessTin: businessTin || undefined,
+            vatRegistrationNumber: vatRegistrationNumber || undefined,
+            place,
+            city,
             profilePicture: result.secure_url,
-            ...(location && { location, geocodedAt: new Date() }), // NEW
-        })
+            ...(location && { location, geocodedAt: new Date() }),
+        });
 
+        // ---- 6. Start the session ----
         const { sessionId } = createSession(res, user);
 
         const session = activeSessions.get(sessionId);
@@ -195,46 +230,68 @@ if (password.length < 8 || !hasSpecialChar) {
         const token = jwt.sign(
             { id: user._id, sessionId },
             process.env.JWT_SECRET,
-            { expiresIn: "1d" }
+            { expiresIn: '1d' }
         );
-       
 
-        res.cookie("token", token, {
-            path: "/",
+        res.cookie('token', token, {
+            path: '/',
             httpOnly: true,
             maxAge: 24 * 60 * 60 * 1000,
-            sameSite: "strict",
-            secure: false
+            sameSite: 'strict',
+            secure: true
         });
-        
-        if (user) {
-            res.status(201).json({
-                message: "Business profile created successfully",
-                data: {
-                    id: user._id,
-                    nameOfBusiness: user.nameOfBusiness,
-                    emailBusiness: user.emailBusiness,
-                    profilePicture: user.profilePicture,
-                    businessPhone: user.businessPhone,
-                    businessTin: user.businessTin,
-                    vatRegistrationNumber: user.vatRegistrationNumber,
-                    place: user.place,   // NEW
-                    city: user.city,     // NEW
-                },
-                token,
-            });
-        } else {
-            res.status(500)
-            throw new Error("Something went wrong, please try later.")
-        }
+
+        return res.status(201).json({
+            success: true,
+            message: 'Business profile created successfully',
+            data: {
+                id: user._id,
+                nameOfBusiness: user.nameOfBusiness,
+                emailBusiness: user.emailBusiness,
+                profilePicture: user.profilePicture,
+                businessPhone: user.businessPhone,
+                businessTin: user.businessTin,
+                vatRegistrationNumber: user.vatRegistrationNumber,
+                place: user.place,
+                city: user.city,
+            },
+            token,
+        });
     } catch (error) {
-        if (error.name === 'ValidationError') {
-            res.status(400);
-            throw new Error(error.message);
+        console.error('Registration error:', error);
+
+        // Account was saved but login/session step failed
+        if (user) {
+            return fail(500, 'Your account was created, but we could not sign you in. Please sign in.');
         }
-        throw error;
+
+        // Remove the uploaded logo if the account was not created
+        if (result?.public_id) {
+            cloudinary.uploader.destroy(result.public_id).catch((err) =>
+                console.error('Logo cleanup failed:', err.message)
+            );
+        }
+
+        if (error.name === 'ValidationError') {
+            const messages = Object.values(error.errors || {}).map((e) => e.message);
+            return fail(400, messages.join('. ') || error.message);
+        }
+
+        if (error.code === 11000) {
+            const field = Object.keys(error.keyPattern || {})[0];
+            const labels = {
+                emailBusiness: 'email',
+                nameOfBusiness: 'business name',
+                businessPhone: 'phone number',
+                businessTin: 'TIN',
+                vatRegistrationNumber: 'VAT number',
+            };
+            return fail(409, `That ${labels[field] || 'detail'} is already registered.`);
+        }
+
+        return fail(500, 'Something went wrong on our side. Please try again shortly.');
     }
-})
+});
 // Enhanced login controller with rate limiting
 const loginBusiness = asyncHandler(async(req, res) => {
     const {emailBusiness, password} = req.body
